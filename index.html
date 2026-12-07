@@ -97,6 +97,7 @@
   .ainfo button { padding:4px 10px; font-size:13px; }
   .ainfo audio { height:34px; max-width:100%; }
   @media (max-width:900px) { .live, .results { grid-template-columns:1fr; } .live { justify-items:center; text-align:center; gap:24px; } .stats { justify-content:center; } }
+.ghbox{border:1px solid var(--line,#2a2a2a);border-radius:10px;padding:10px 14px;margin:8px 0}.ghbox summary{cursor:pointer;font-weight:600}.ghbox input{flex:1;min-width:0}
 </style>
 </head>
 <body>
@@ -2511,6 +2512,38 @@ async function fPut(k, blob){ memFiles.set(k, blob); try { const d = await idb()
 async function fGet(k){ if (memFiles.has(k)) return memFiles.get(k); try { const d = await idb(); const v = await new Promise((res, rej) => { const r = d.transaction('f').objectStore('f').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); if (v) memFiles.set(k, v); return v || null; } catch(e){ return null; } }
 async function fDel(k){ memFiles.delete(k); try { const d = await idb(); await new Promise(res => { const t = d.transaction('f', 'readwrite'); t.objectStore('f').delete(k); t.oncomplete = res; t.onerror = res; }); } catch(e){} }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// ---- GitHub publishing (tracks live in the repo's audio/ folder and are served by GitHub Pages)
+const GHKEY = 'smref-gh-v1';
+const GHAPI = (q.get('gh') || 'https://api.github.com').replace(/\/$/, '');
+function ghDefaults(){
+  const m = /^([^.]+)\.github\.io$/i.exec(location.hostname), seg = location.pathname.split('/')[1];
+  return { owner: m ? m[1] : 'vicenteSM-code', repo: m && seg ? seg : 'Reference-Feedback', token:'' };
+}
+function ghGet(){ const d = ghDefaults(), v = lsGet(GHKEY) || {}; return { owner:(v.owner || d.owner).trim(), repo:(v.repo || d.repo).trim(), token:(v.token || '').trim() }; }
+function pagesUrl(gh, path){
+  const base = /github\.io$/i.test(location.hostname) ? location.origin + location.pathname.replace(/[^/]*$/, '') : 'https://' + gh.owner.toLowerCase() + '.github.io/' + gh.repo + '/';
+  return (q.get('pages') || base).replace(/\/?$/, '/') + path;
+}
+const b64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+async function ghPublish(gh, path, blob, msg){
+  const r = await fetch(GHAPI + '/repos/' + encodeURIComponent(gh.owner) + '/' + encodeURIComponent(gh.repo) + '/contents/' + path.split('/').map(encodeURIComponent).join('/'), {
+    method:'PUT', headers:{ Authorization:'Bearer ' + gh.token, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28', 'Content-Type':'application/json' },
+    body: JSON.stringify({ message:msg, content: await b64(blob) }) });
+  if (r.ok) return true;
+  if (r.status === 401) throw new Error('GitHub rejected the token. Paste it again.');
+  if (r.status === 403 || r.status === 404) throw new Error('No write access to ' + gh.owner + '/' + gh.repo + '. Check the token and repository name.');
+  if (r.status === 413 || r.status === 422) throw new Error('GitHub refused this file (' + r.status + ').');
+  throw new Error('GitHub error ' + r.status);
+}
+async function waitLive(url, onTick){
+  const every = Number(q.get('poll')) || 5000, t0 = Date.now();
+  while (Date.now() - t0 < 6 * 60 * 1000) {
+    try { const r = await fetch(url + '?c=' + Date.now(), { method:'HEAD', cache:'no-store' }); if (r.ok) return true; } catch(e){}
+    if (onTick) onTick(Math.round((Date.now() - t0) / 1000));
+    await sleep(every);
+  }
+  return false;
+}
 const mb = n => (n / 1048576 < 10 ? (n / 1048576).toFixed(1) : Math.round(n / 1048576)) + ' MB';
 
 // =====================================================================
@@ -2539,7 +2572,7 @@ function startHost(){
     }
     return any ? out : null;
   };
-  const stateMsg = () => ({ t:'state', title:sess.title, instr:sess.instr, refs:names(), audio:sess.refs.map(r => r.audio ? { size:r.audio.size, type:r.audio.type } : null), open:sess.open });
+  const stateMsg = () => ({ t:'state', title:sess.title, instr:sess.instr, refs:names(), audio:sess.refs.map(r => r.audio ? { size:r.audio.size, type:r.audio.type, url:r.audio.url || '' } : null), open:sess.open });
   const broadcast = () => conns.forEach(c => { if (c.open) { try { c.send(stateMsg()); } catch(e){} } });
   const openConns = () => [...conns].filter(c => c.open).length;
   const voters = () => Object.keys(sess.votes).length;
@@ -2559,7 +2592,7 @@ function startHost(){
 
   // stream one track to one phone in chunks, pausing while the connection's send buffer is full
   async function serveAudio(conn, i){
-    const r = sess.refs[i]; if (!r || !r.audio) return;
+    const r = sess.refs[i]; if (!r || !r.audio || r.audio.url) return;
     conn._busy = conn._busy || new Set(); if (conn._busy.has(i)) return; conn._busy.add(i);
     try {
       const blob = await fGet(r.id);
@@ -2624,21 +2657,44 @@ function startHost(){
     } }, label);
   }
 
+  const up = {};   // ref id -> { st:'uploading'|'waiting'|'error', msg }
+  let redraw = () => {};
   async function setAudio(r, f){
     const ext = extOf(f.name);
     if (!(f.type && f.type.startsWith('audio/')) && !AUDIO_EXT[ext]) { toast('Please choose an audio file (mp3, m4a, wav…)'); return false; }
     if (f.size > MAX_AUDIO) { toast('Max ' + mb(MAX_AUDIO) + ' per track. Export a smaller mp3 or m4a.'); return false; }
     const ok = await fPut(r.id, f);
-    r.audio = { fname:f.name, size:f.size, type:f.type || AUDIO_EXT[ext] || 'audio/mpeg' };
+    const type = f.type || AUDIO_EXT[ext] || 'audio/mpeg';
+    r.audio = { fname:f.name, size:f.size, type, url:'' };
     if (!r.name.trim() || /^Reference \d+$/.test(r.name.trim())) r.name = f.name.replace(/\.[^.]+$/, '').slice(0, 60);
     saveCfg();
-    if (!ok) toast('Stored for this session only. A refresh will lose the audio.');
+    const gh = ghGet();
+    if (!gh.token) { if (!ok) toast('Stored for this session only. A refresh will lose the audio.'); return true; }
+    // publish to the repo, then wait until GitHub Pages serves it
+    const mine = r.audio, path = 'audio/' + r.id + '-' + Date.now().toString(36) + '.' + (AUDIO_EXT[ext] ? ext : 'mp3');
+    up[r.id] = { st:'uploading', msg:'Uploading to GitHub…' }; redraw();
+    (async () => {
+      try {
+        await ghPublish(gh, path, f, 'Add track: ' + f.name);
+        const url = pagesUrl(gh, path);
+        up[r.id] = { st:'waiting', msg:'Uploaded. Waiting for GitHub Pages to publish it…' }; redraw();
+        const live = await waitLive(url, s => { if (r.audio === mine && up[r.id]) { up[r.id].msg = 'Uploaded. Waiting for GitHub Pages to publish it… ' + s + 's'; redraw(); } });
+        if (r.audio !== mine) return;
+        if (!live) { up[r.id] = { st:'error', msg:'Uploaded, but Pages has not published it yet. This track will play from this tab instead.' }; redraw(); return; }
+        mine.url = url; delete up[r.id]; saveCfg(); redraw();
+      } catch(e){
+        if (r.audio === mine) { up[r.id] = { st:'error', msg:(e && e.message || 'Upload failed') + ' This track will play from this tab instead.' }; redraw(); }
+      }
+    })();
     return true;
   }
 
   function renderSetup(){
     clear();
     const list = h('div');
+    let startBtn = null;
+    const busy = () => cfg.refs.some(r => up[r.id] && up[r.id].st !== 'error');
+    const gate = () => { if (startBtn) { startBtn.disabled = busy(); startBtn.textContent = busy() ? 'Publishing tracks…' : 'Start voting'; } };
     const draw = () => {
       list.textContent = '';
       cfg.refs.forEach((r, i) => {
@@ -2646,22 +2702,36 @@ function startHost(){
         inp.addEventListener('input', () => { r.name = inp.value; saveCfg(); });
         const file = h('input', { type:'file', accept:'audio/*,.mp3,.m4a,.wav,.aac,.ogg,.flac', style:'display:none', 'data-file':i });
         file.addEventListener('change', async () => { const f = file.files[0]; if (f && await setAudio(r, f)) draw(); });
-        const info = r.audio ? h('div', { class:'ainfo' }, h('span', { text:r.audio.fname + ' · ' + mb(r.audio.size) }),
+        const u = up[r.id];
+        const where = !r.audio ? '' : u ? u.msg : r.audio.url ? 'hosted on GitHub ✓' : 'plays from this tab';
+        const info = r.audio ? h('div', { class:'ainfo' }, h('span', { 'data-st':u ? u.st : (r.audio.url ? 'live' : 'p2p'), text:r.audio.fname + ' · ' + mb(r.audio.size) + ' · ' + where }),
           h('button', { onclick:async function(){ this.disabled = true; const bl = await fGet(r.id); if (!bl) { toast('Audio not found, upload it again'); this.disabled = false; return; } const a = h('audio', { controls:true }); a.src = URL.createObjectURL(bl); info.append(a); this.remove(); } }, '▶ Preview'),
-          h('button', { onclick:async () => { await fDel(r.id); r.audio = null; saveCfg(); draw(); } }, 'Remove audio')) : null;
+          h('button', { onclick:async () => { await fDel(r.id); delete up[r.id]; r.audio = null; saveCfg(); draw(); } }, 'Remove audio')) : null;
         list.append(h('div', { class:'refrow' },
           h('div', { class:'row' }, h('span', { class:'n', text:i + 1 }), inp, file,
             h('button', { class:'upl', onclick:() => file.click() }, r.audio ? 'Replace audio' : 'Upload audio'),
             h('button', { class:'x', title:'Remove reference', 'aria-label':'Remove reference', onclick:() => { if (cfg.refs.length <= 3) return toast('Minimum 3 references'); fDel(r.id); cfg.refs.splice(i, 1); saveCfg(); draw(); } }, '✕')),
           info));
       });
+      gate();
     };
+    redraw = () => { if (list.isConnected) draw(); };
     draw();
     const title = h('input', { type:'text', value:cfg.title, maxlength:'90' });
     title.addEventListener('input', () => { cfg.title = title.value; saveCfg(); });
     const instr = h('input', { type:'text', value:cfg.instr, maxlength:'220' });
     instr.addEventListener('input', () => { cfg.instr = instr.value; saveCfg(); });
     const proto = location.protocol === 'http:' || location.protocol === 'https:';
+    const g0 = ghGet(), ghIn = (k, label, type, ph) => { const i = h('input', { type, value:g0[k], placeholder:ph, autocomplete:'off', spellcheck:'false', 'aria-label':label, 'data-gh':k }); i.addEventListener('input', () => { const v = lsGet(GHKEY) || {}; v[k] = i.value.trim(); lsSet(GHKEY, v); ghState(); }); return i; };
+    const ghStatus = h('p', { class:'sub', style:'margin:8px 0 0' });
+    const ghState = () => { const g = ghGet(); ghStatus.textContent = g.token ? 'New uploads go to ' + g.owner + '/' + g.repo + ' (audio folder) and phones play them directly.' : 'No token yet: uploads play from this tab only.'; };
+    const ghBox = h('details', { class:'ghbox', open: !g0.token },
+      h('summary', { text:'Cloud hosting for tracks (recommended)' }),
+      h('p', { class:'sub', style:'margin:8px 0' }, 'Paste a GitHub token once and each upload is published to your repository, so phones play instantly and this tab only has to stay open for the votes. Files in the repository are public.'),
+      h('div', { class:'row' }, ghIn('owner', 'GitHub owner', 'text', 'owner'), ghIn('repo', 'Repository', 'text', 'repository')),
+      h('div', { class:'row', style:'margin-top:8px' }, ghIn('token', 'GitHub token', 'password', 'Fine-grained token with Contents: read and write')),
+      ghStatus);
+    ghState();
     $app.append(h('div', { class:'wrap setup' },
       h('h1', { text:'Reference Feedback' }),
       h('p', { class:'sub', text:'Clients scan a QR code, listen to each reference on their phone, rate its Brand Fit and leave feedback. You get a spiderweb of the average Brand Fit plus every comment.' }),
@@ -2669,15 +2739,18 @@ function startHost(){
       h('h2', { text:'Heading on the phones' }), title,
       h('h2', { text:'Instructions on the phones' }), instr,
       h('h2', { text:'References and audio (one axis each)' }),
-      h('p', { class:'sub', style:'margin-top:-4px', text:'Audio is optional. Tracks stay on this device and are sent to phones when they tap play, so use mp3 or m4a (max ' + mb(MAX_AUDIO) + ' each).' }),
+      ghBox,
+      h('p', { class:'sub', style:'margin:10px 0 0', text:'Audio is optional. Use mp3 or m4a (max ' + mb(MAX_AUDIO) + ' each). Without cloud hosting, tracks are sent to phones from this tab.' }),
       list,
       h('div', { class:'btns' }, h('button', { onclick:() => { if (cfg.refs.length >= 16) return toast('Maximum 16 references'); cfg.refs.push({ id:randHex(5), name:'Reference ' + (cfg.refs.length + 1), audio:null }); saveCfg(); draw(); const ins = list.querySelectorAll('input[type=text]'); ins[ins.length - 1].focus(); ins[ins.length - 1].select(); } }, '+ Add reference')),
-      h('div', { class:'btns', style:'margin-top:28px' }, h('button', { class:'primary', onclick:() => {
+      h('div', { class:'btns', style:'margin-top:28px' }, startBtn = h('button', { class:'primary', onclick:() => {
+        if (busy()) return;
         const refs = cfg.refs.map((r, i) => ({ id:r.id, name:r.name.trim() || 'Reference ' + (i + 1), audio:r.audio ? Object.assign({}, r.audio) : null }));
         sess = { code:newCode(), title:cfg.title.trim() || 'Brand Fit: rate the references', instr:cfg.instr.trim(), refs, votes:{}, open:true };
         saveSess(); renderLive(); startPeer(0);
       } }, 'Start voting'))
     ));
+    gate();
   }
 
   function renderLive(){
@@ -2685,10 +2758,10 @@ function startHost(){
     const url = location.origin + location.pathname + '?s=' + sess.code;
     const proto = location.protocol === 'http:' || location.protocol === 'https:';
     const qrBox = h('div', { class:'qrbox' }); qrBox.innerHTML = qrSvg(url);
-    const withAudio = sess.refs.filter(r => r.audio).length;
+    const withAudio = sess.refs.filter(r => r.audio && !r.audio.url).length;
     $app.append(h('div', { class:'wrap' },
       h('h1', { text:sess.title }),
-      h('p', { class:'sub', text:'Scan to listen, rate Brand Fit and leave feedback. The result stays hidden until you close voting.' + (withAudio ? ' Keep this tab open: the tracks play from here.' : '') }),
+      h('p', { class:'sub', text:'Scan to listen, rate Brand Fit and leave feedback. The result stays hidden until you close voting.' + (withAudio ? ' Keep this tab open: some tracks play from here.' : ' Keep this tab open to collect the votes.') }),
       !proto && h('div', { class:'notice', text:'This page is open as a local file, so phones cannot reach it. Open it from its web address instead.' }),
       h('div', { class:'live' },
         qrBox,
@@ -2775,8 +2848,18 @@ function startVoter(code){
     a.st = 'loading'; a.wanted = true; a.got = 0; a.cnt = 0; a.parts = null; paintPlayer(i);
     if (conn && conn.open) conn.send({ t:'geta', i });
   }
+  function paintHosted(i, meta){
+    const a = audio[i] || (audio[i] = { st:'idle' }), p = els[i].player; p.textContent = '';
+    if (!a.el || a.src !== meta.url) {
+      a.src = meta.url; a.bad = false; a.el = h('audio', { controls:true, preload:'metadata' }); a.el.src = meta.url;
+      a.el.addEventListener('error', () => { a.bad = true; a.el = null; paintHosted(i, meta); });
+    }
+    if (a.bad) { p.append(h('div', { class:'ptxt', text:'Could not load this track.' }), h('button', { class:'load', onclick:() => { a.bad = false; a.el = null; paintHosted(i, meta); } }, '↻  Try again')); return; }
+    p.append(a.el);
+  }
   function paintPlayer(i){
     const e = els[i], meta = state && state.audio && state.audio[i]; if (!e || !e.player || !meta) return;
+    if (meta.url) { paintHosted(i, meta); return; }
     const a = audio[i] || (audio[i] = { st:'idle' }), p = e.player; p.textContent = '';
     if (a.st === 'ready') {
       if (!a.el) { a.el = h('audio', { controls:true, preload:'auto' }); a.el.src = a.url; }
@@ -2813,7 +2896,7 @@ function startVoter(code){
   }
   function build(){
     const sy = window.scrollY; clear(); els = [];
-    const hasAudio = state.audio && state.audio.some(Boolean);
+    const hasAudio = state.audio && state.audio.some(m => m && !m.url);
     const cards = state.refs.map((name, i) => {
       const meta = state.audio && state.audio[i];
       const player = meta ? h('div', { class:'player' }) : null;
@@ -2836,7 +2919,7 @@ function startVoter(code){
     barEl = h('div', { class:'bar' }, h('div', { class:'inner' }, barMsg, barBtn));
     $app.append(h('div', { class:'phone' },
       h('h1', { text:state.title }), subEl,
-      hasAudio && h('button', { class:'loadall', onclick:() => { queue = state.audio.map((m, i) => m ? i : -1).filter(i => i >= 0 && (!audio[i] || audio[i].st === 'idle')); pump(); } }, 'Load all tracks'),
+      hasAudio && h('button', { class:'loadall', onclick:() => { queue = state.audio.map((m, i) => m && !m.url ? i : -1).filter(i => i >= 0 && (!audio[i] || audio[i].st === 'idle')); pump(); } }, 'Load all tracks'),
       cards, barEl));
     state.refs.forEach((_, i) => { paintStars(i); paintPlayer(i); });
     applyOpen(); updateBar(); window.scrollTo(0, sy);
