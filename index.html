@@ -74,6 +74,7 @@
   .scale { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); margin-bottom:10px; }
   textarea.fb { width:100%; min-height:64px; font:inherit; font-size:16px; color:var(--text); background:#141414; border:1px solid var(--line); border-radius:10px; padding:10px 12px; resize:vertical; }
   textarea.fb:focus { outline:none; border-color:var(--accent); }
+  .phone.closed .ref,.phone.closed .loadall{display:none}
   .resbox{background:#1f1f1f;border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:14px}
   .resweb svg{width:100%;height:auto;border-radius:10px;display:block;margin:8px 0 12px}
   .resrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
@@ -2476,7 +2477,7 @@ const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 function newCode(){ const a = new Uint8Array(5); crypto.getRandomValues(a); return Array.from(a, b => CODE_CHARS[b % CODE_CHARS.length]).join(''); }
 
 // ---------- the web (same look as the Spiderweb Plotter) ----------
-const BUILD = 'v8 · phone results';
+const BUILD = 'v9 · phone results';
 const W = 1200, H = 760, CX = 600, CY = 380, R = 250, GAP = 30, RINGS = 5, MAXC = 280, ACCENT = '#FFE600', BG = '#1b1b1b';
 // average rating 0..5 -> radius fraction. Rating 1 sits on the first ring, 5 on the outer ring, unrated in the centre.
 function radOf(v){ v = Math.max(0, Math.min(RINGS, v)); return v < 1 ? 0.2 * v : 0.2 + 0.8 * (v - 1) / (RINGS - 1); }
@@ -2613,7 +2614,7 @@ function startHost(){
     return any ? out : null;
   };
   const stateMsg = () => { const rd = sess.rounds[sess.cur]; return { t:'state', title:sess.title, instr:sess.instr, round:sess.cur, nRounds:sess.rounds.length, roundName:rd.name,
-    refs:rd.refs.map(r => r.name), audio:rd.refs.map(r => r.audio ? { size:r.audio.size, type:r.audio.type, url:r.audio.url || '' } : null), open:sess.open, res: sess.open ? null : stats(sess.cur).map(x => x.avg) }; };
+    refs:rd.refs.map(r => r.name), audio:rd.refs.map(r => r.audio ? { size:r.audio.size, type:r.audio.type, url:r.audio.url || '' } : null), open:sess.open, res: sess.open ? null : (() => { const st = stats(sess.cur); return { avg:st.map(x => x.avg), n:voters(sess.cur), cm:st.map(x => x.cm) }; })() }; };
   const broadcast = () => conns.forEach(c => { if (c.open) { try { c.send(stateMsg()); } catch(e){} } });
   const openConns = () => [...conns].filter(c => c.open).length;
   const votesOf = k => Object.values(sess.votes).map(v => Array.isArray(v) ? v[k] : null).filter(Boolean);
@@ -3129,15 +3130,22 @@ function startVoter(code){
     subEl.textContent = open ? (state.instr || 'Rate the Brand Fit of each reference and leave a comment.') : (state.round < state.nRounds - 1 ? 'This round is closed. The next one starts shortly, keep this page open.' : 'Voting is closed. Thank you!');
     els.forEach(e => { e.stars.forEach(b => { b.disabled = !open; }); e.fb.disabled = !open; });
     barEl.style.display = open ? '' : 'none';
-    const rkey = !open && Array.isArray(state.res) ? JSON.stringify([state.res, rat]) : '';
+    const ph = document.querySelector('.phone'); if (ph) ph.classList.toggle('closed', !open);
+    const R = state.res, ok = !open && R && Array.isArray(R.avg) && R.avg.length === state.refs.length;
+    const rkey = ok ? JSON.stringify([R, rat]) : '';
     if (resEl && rkey && rkey === resKey) return;
     const hadRes = !!resEl; if (resEl) { resEl.remove(); resEl = null; } resKey = rkey;
-    if (!open && Array.isArray(state.res) && state.res.length === state.refs.length) {
-      const st = state.res.map(a => ({ avg:+a || 0, n:1, cm:[] }));
-      const rows = state.refs.map((nm, i) => h('div', { class:'resrow' }, h('span', { class:'badge', text:i + 1 }), h('span', { class:'rn', text:nm }), h('span', { class:'ra', text:st[i].avg.toFixed(1) }), h('span', { class:'ry', text:rat[i] ? 'You: ' + rat[i] : '' })));
-      const box = h('div', { class:'resbox' }, h('div', { class:'lbl', text:'Group result · average Brand Fit' }));
-      const svg = h('div', { class:'resweb' }); svg.innerHTML = webSvg(state.refs, st, state.roundName);
-      box.append(svg, ...rows);
+    if (ok) {
+      const st = R.avg.map((a, i) => ({ avg:+a || 0, n:1, cm:(R.cm && R.cm[i]) || [] }));
+      const nc = st.reduce((a, x) => a + x.cm.length, 0), nv = R.n | 0;
+      subEl.textContent = nv + ' voter' + (nv === 1 ? '' : 's') + ' · ' + nc + ' comment' + (nc === 1 ? '' : 's') + ' · average Brand Fit (1–5), unrated counts as 0' + (state.round < state.nRounds - 1 ? '. The next round starts shortly, keep this page open.' : '');
+      const order = st.map((_, i) => i).sort((a, b) => st[b].avg - st[a].avg || a - b);
+      const svg = h('div', { class:'resweb' }); svg.innerHTML = webSvg(state.refs, st, state.nRounds > 1 ? state.roundName : '');
+      const rows = h('div', { class:'resbox' }, order.map(i => h('div', { class:'resrow' }, h('span', { class:'badge', text:i + 1 }), h('span', { class:'rn', text:state.refs[i] }), h('span', { class:'ra', text:st[i].avg.toFixed(1) }), h('span', { class:'ry', text:rat[i] ? 'You: ' + rat[i] : '' }))));
+      const fb = state.refs.map((nm, i) => h('div', { class:'resbox' },
+        h('div', { class:'refhead' }, h('span', { class:'badge', text:i + 1 }), h('span', { text:nm }), h('span', { class:'ra', style:'margin-left:auto', text:st[i].avg.toFixed(1) + ' / 5' })),
+        st[i].cm.length ? st[i].cm.map(c => h('div', { class:'cm' }, h('b', { class:c.r ? '' : 'none', text:c.r || '–' }), h('div', { text:c.c }))) : h('div', { class:'sub', style:'margin:8px 0 0', text:'No comments' })));
+      const box = h('div', {}, h('div', { class:'resbox' }, svg), rows, fb);
       resEl = box; subEl.after(box); if (!hadRes) window.scrollTo(0, 0);
     }
   }
