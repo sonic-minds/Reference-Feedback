@@ -25,7 +25,8 @@
   .sub { color:var(--dim); margin:0 0 18px; line-height:1.5; }
   .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
   .row .n { width:26px; color:var(--dim); text-align:right; flex:none; font-variant-numeric:tabular-nums; }
-  .row button.mv { padding:8px 10px; color:var(--dim); flex:none; }
+  .grip { cursor:grab; color:var(--dim); font-size:20px; line-height:1; padding:0 4px; user-select:none; flex:none; } .grip:active { cursor:grabbing; }
+  .refrow.dragging { opacity:.4; } .refrow.dtop { box-shadow:0 -2px 0 var(--accent); } .refrow.dbot { box-shadow:0 2px 0 var(--accent); }
   .row button.x { padding:8px 12px; color:var(--dim); flex:none; }
   .btns { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:22px; }
@@ -2741,6 +2742,28 @@ function startHost(){
       roundBar.append(h('div', { class:'row' }, nm, cfg.rounds.length > 1 ? armedBtn('Remove round', 'Click again to remove', () => {
         rd.refs.forEach(r => { fDel(r.id); delete up[r.id]; }); cfg.rounds.splice(rIdx, 1); rIdx = Math.max(0, rIdx - 1); saveCfg(); drawAll(); }) : null));
     };
+    let dragFrom = -1;
+    const clearMarks = () => list.querySelectorAll('.refrow').forEach(x => x.classList.remove('dtop', 'dbot', 'dragging'));
+    function attachDnD(row, i){
+      const grip = row.querySelector('.grip');
+      grip.addEventListener('mousedown', () => { row.draggable = true; });
+      grip.addEventListener('mouseup', () => { row.draggable = false; });
+      row.addEventListener('dragstart', e => { dragFrom = i; row.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(i)); } catch(x){} });
+      row.addEventListener('dragend', () => { row.draggable = false; dragFrom = -1; clearMarks(); });
+      row.addEventListener('dragover', e => {
+        if (dragFrom < 0) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+        const r = row.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+        row.classList.toggle('dtop', !after); row.classList.toggle('dbot', after);
+      });
+      row.addEventListener('dragleave', e => { if (!row.contains(e.relatedTarget)) row.classList.remove('dtop', 'dbot'); });
+      row.addEventListener('drop', e => {
+        if (dragFrom < 0) return; e.preventDefault();
+        const r = row.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2, refs = cfg.rounds[rIdx].refs;
+        let at = after ? i + 1 : i; if (dragFrom < at) at--;
+        const from = dragFrom; dragFrom = -1; clearMarks();
+        if (at !== from) { const [m] = refs.splice(from, 1); refs.splice(at, 0, m); saveCfg(); draw(); }
+      });
+    }
     const draw = () => {
       list.textContent = '';
       const refs = cfg.rounds[rIdx].refs;
@@ -2754,13 +2777,12 @@ function startHost(){
         const info = r.audio ? h('div', { class:'ainfo' }, h('span', { 'data-st':u ? u.st : (r.audio.url ? 'live' : 'p2p'), text:r.audio.fname + ' · ' + mb(r.audio.size) + ' · ' + where }),
           h('button', { onclick:async function(){ this.disabled = true; const bl = await fGet(r.id); if (!bl) { toast('Audio not found, upload it again'); this.disabled = false; return; } const a = h('audio', { controls:true }); a.src = URL.createObjectURL(bl); info.append(a); this.remove(); } }, '▶ Preview'),
           h('button', { onclick:async () => { await fDel(r.id); delete up[r.id]; r.audio = null; saveCfg(); draw(); drawTabs(); } }, 'Remove audio')) : null;
-        list.append(h('div', { class:'refrow' },
-          h('div', { class:'row' }, h('span', { class:'n', text:i + 1 }), inp, file,
+        const row = h('div', { class:'refrow' },
+          h('div', { class:'row' }, h('span', { class:'grip', title:'Drag to reorder', 'aria-label':'Drag to reorder' }, '⠿'), h('span', { class:'n', text:i + 1 }), inp, file,
             h('button', { class:'upl', onclick:() => file.click() }, r.audio ? 'Replace audio' : 'Upload audio'),
-            h('button', { class:'mv', title:'Move up', 'aria-label':'Move up', disabled:i === 0, onclick:() => { [refs[i - 1], refs[i]] = [refs[i], refs[i - 1]]; saveCfg(); draw(); } }, '▲'),
-            h('button', { class:'mv', title:'Move down', 'aria-label':'Move down', disabled:i === refs.length - 1, onclick:() => { [refs[i + 1], refs[i]] = [refs[i], refs[i + 1]]; saveCfg(); draw(); } }, '▼'),
             h('button', { class:'x', title:'Remove reference', 'aria-label':'Remove reference', onclick:() => { if (refs.length <= 3) return toast('Minimum 3 references per round'); fDel(r.id); delete up[r.id]; refs.splice(i, 1); saveCfg(); draw(); } }, '✕')),
-          info));
+          info);
+        attachDnD(row, i); list.append(row);
       });
       gate();
     };
