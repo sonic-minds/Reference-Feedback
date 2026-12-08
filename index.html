@@ -2477,7 +2477,7 @@ const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 function newCode(){ const a = new Uint8Array(5); crypto.getRandomValues(a); return Array.from(a, b => CODE_CHARS[b % CODE_CHARS.length]).join(''); }
 
 // ---------- the web (same look as the Spiderweb Plotter) ----------
-const BUILD = 'v9 · phone results';
+const BUILD = 'v10 · phone results';
 const W = 1200, H = 760, CX = 600, CY = 380, R = 250, GAP = 30, RINGS = 5, MAXC = 280, ACCENT = '#FFE600', BG = '#1b1b1b';
 // average rating 0..5 -> radius fraction. Rating 1 sits on the first ring, 5 on the outer ring, unrated in the centre.
 function radOf(v){ v = Math.max(0, Math.min(RINGS, v)); return v < 1 ? 0.2 * v : 0.2 + 0.8 * (v - 1) / (RINGS - 1); }
@@ -3131,7 +3131,7 @@ function startVoter(code){
     els.forEach(e => { e.stars.forEach(b => { b.disabled = !open; }); e.fb.disabled = !open; });
     barEl.style.display = open ? '' : 'none';
     const ph = document.querySelector('.phone'); if (ph) ph.classList.toggle('closed', !open);
-    const R = state.res, ok = !open && R && Array.isArray(R.avg) && R.avg.length === state.refs.length;
+    const R = Array.isArray(state.res) ? { avg:state.res, n:0, cm:[] } : state.res, ok = !open && R && Array.isArray(R.avg) && R.avg.length === state.refs.length;
     const rkey = ok ? JSON.stringify([R, rat]) : '';
     if (resEl && rkey && rkey === resKey) return;
     const hadRes = !!resEl; if (resEl) { resEl.remove(); resEl = null; } resKey = rkey;
