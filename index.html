@@ -15,7 +15,7 @@
   button:hover:not(:disabled) { border-color:#4a4a4a; background:#2d2d2d; }
   button:disabled { opacity:.45; cursor:default; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#1a1a1a; font-weight:600; }
-  button.primary:hover:not(:disabled) { background:#f08440; border-color:#f08440; }
+  button.primary:hover:not(:disabled) { background:#FFEE55; border-color:#FFEE55; }
   button.armed { background:#8a2a1a; border-color:#c0452e; }
   input[type=text], select { font:inherit; color:var(--text); background:#141414; border:1px solid var(--line); border-radius:8px; padding:9px 11px; width:100%; }
   input[type=text]:focus, select:focus { outline:none; border-color:var(--accent); }
@@ -98,6 +98,10 @@
   .ainfo audio { height:34px; max-width:100%; }
   @media (max-width:900px) { .live, .results { grid-template-columns:1fr; } .live { justify-items:center; text-align:center; gap:24px; } .stats { justify-content:center; } }
 .ghbox{border:1px solid var(--line,#2a2a2a);border-radius:10px;padding:10px 14px;margin:8px 0}.ghbox summary{cursor:pointer;font-weight:600}.ghbox input{flex:1;min-width:0}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 8px}
+.tab{padding:8px 16px;border-radius:999px}.tab.on,.tab.on:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:#1a1a1a;font-weight:600}.tab:disabled{opacity:.35;cursor:default}.tab.add{border-style:dashed;color:var(--dim)}
+.roundtag{display:inline-block;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin:0 0 6px;font-weight:600}
+.ovgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:20px;margin-top:8px}.ovgrid h3{margin:0 0 10px;font-size:18px;font-weight:600}
 </style>
 </head>
 <body>
@@ -2466,14 +2470,14 @@ const W = 1200, H = 760, CX = 600, CY = 380, R = 250, GAP = 30, RINGS = 5, MAXC 
 // average rating 0..5 -> radius fraction. Rating 1 sits on the first ring, 5 on the outer ring, unrated in the centre.
 function radOf(v){ v = Math.max(0, Math.min(RINGS, v)); return v < 1 ? 0.2 * v : 0.2 + 0.8 * (v - 1) / (RINGS - 1); }
 function trunc(s, n){ s = String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
-function buildWeb(refs, stats){
+function buildWeb(refs, stats, label){
   const n = refs.length, ang = i => i * 2 * Math.PI / n - Math.PI / 2;
   const pt = (i, f) => [CX + R * f * Math.cos(ang(i)), CY + R * f * Math.sin(ang(i))];
   let g = `<rect width="${W}" height="${H}" fill="${BG}"/>`;
   for (let k = 1; k <= RINGS; k++) g += `<circle cx="${CX}" cy="${CY}" r="${(R * radOf(k)).toFixed(2)}" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="1.5"/>`;
   for (let i = 0; i < n; i++) { const [x, y] = pt(i, 1); g += `<line x1="${CX}" y1="${CY}" x2="${x.toFixed(2)}" y2="${y.toFixed(2)}" stroke="#fff" stroke-opacity=".5" stroke-width="1.5"/>`; }
   for (let k = 1; k <= RINGS; k++) g += `<text x="${CX + 8}" y="${(CY - R * radOf(k) + 18).toFixed(1)}" fill="#fff" fill-opacity=".45" font-family="Overpass, Arial, sans-serif" font-size="15">${k}</text>`;
-  g += `<text x="36" y="48" fill="#fff" font-family="Overpass, Arial, sans-serif" font-weight="600" font-size="24" letter-spacing="2">BRAND FIT</text>`;
+  g += `<text x="36" y="48" fill="#fff" font-family="Overpass, Arial, sans-serif" font-weight="600" font-size="24" letter-spacing="2">BRAND FIT${label ? ' · ' + esc(String(label).slice(0, 40)) : ''}</text>`;
   g += `<text x="36" y="76" fill="#fff" fill-opacity=".55" font-family="Overpass, Arial, sans-serif" font-size="17">Average rating · 1 poor fit, 5 perfect fit</text>`;
   const pts = stats.map((s, i) => pt(i, radOf(s.avg)).map(v => v.toFixed(2)).join(',')).join(' ');
   g += `<polygon points="${pts}" fill="${ACCENT}" fill-opacity=".14" stroke="${ACCENT}" stroke-width="5" stroke-linejoin="round"/>`;
@@ -2490,7 +2494,7 @@ function buildWeb(refs, stats){
   });
   return g;
 }
-const webSvg = (refs, stats) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${buildWeb(refs, stats)}</svg>`;
+const webSvg = (refs, stats, label) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${buildWeb(refs, stats, label)}</svg>`;
 
 // ---------- QR ----------
 function qrSvg(text){
@@ -2558,21 +2562,29 @@ const mb = n => (n / 1048576 < 10 ? (n / 1048576).toFixed(1) : Math.round(n / 10
 //  HOST
 // =====================================================================
 function startHost(){
-  const CFG = 'smref-cfg-v3', SESS = 'smref-sess-v3';
-  const defRefs = () => Array.from({ length:6 }, (_, i) => ({ id:randHex(5), name:'Reference ' + (i + 1), audio:null }));
+  const CFG = 'smref-cfg-v4', SESS = 'smref-sess-v4';
+  const newRef = n => ({ id:randHex(5), name:'Reference ' + n, audio:null });
+  const newRound = (name, n) => ({ name, refs:Array.from({ length:n }, (_, i) => newRef(i + 1)) });
+  const okRefs = refs => Array.isArray(refs) && refs.length >= 3 && refs.every(r => r && typeof r.id === 'string' && typeof r.name === 'string');
+  const DEF_INSTR = 'Listen to each reference and rate how well it fits your brand, from 1 (poor fit) to 5 (perfect fit). Leave a short comment on why.';
   let cfg = lsGet(CFG);
-  if (!cfg || !Array.isArray(cfg.refs) || cfg.refs.length < 3 || !cfg.refs.every(r => r && typeof r.id === 'string')) {
-    cfg = { title:'Brand Fit: rate the references', instr:'Listen to each reference and rate how well it fits your brand, from 1 (poor fit) to 5 (perfect fit). Leave a short comment on why.', refs:defRefs() };
+  if (!cfg) { const old = lsGet('smref-cfg-v3'); if (old && okRefs(old.refs)) cfg = { title:old.title, instr:old.instr, rounds:[{ name:'Round 1', refs:old.refs }] }; }
+  if (!cfg || !Array.isArray(cfg.rounds) || !cfg.rounds.length || !cfg.rounds.every(r => r && typeof r.name === 'string' && okRefs(r.refs))) {
+    cfg = { title:'Brand Fit: rate the references', instr:DEF_INSTR, rounds:[newRound('Round 1', 5), newRound('Round 2', 5), newRound('Round 3', 5)] };
   }
-  let sess = lsGet(SESS);              // { code, title, instr, refs:[{id,name,audio}], votes:{vid:[{r,c}]}, open }
+  let sess = lsGet(SESS);   // { code, title, instr, rounds:[{name, refs:[{id,name,audio}]}], cur, votes:{vid:[items|null per round]}, open }
+  if (sess && !(Array.isArray(sess.rounds) && sess.rounds.length && Number.isInteger(sess.cur) && sess.rounds[sess.cur] && sess.votes && typeof sess.votes === 'object')) sess = null;
   let peer = null, conns = new Set(), peerStatus = 'connecting', peerTimer = null;
+  let view = sess ? sess.cur : 0;           // results screen: round index, or -1 for the overview
   const saveSess = () => lsSet(SESS, sess);
   const saveCfg = () => lsSet(CFG, cfg);
-  const names = () => sess.refs.map(r => r.name);
+  const names = k => sess.rounds[k].refs.map(r => r.name);
+  const rname = k => sess.rounds[k].name;
 
   // one {r: 0..5, c: comment} per reference; r = 0 means not rated
-  const validItems = it => {
-    if (!Array.isArray(it) || it.length !== sess.refs.length) return null;
+  const validItems = (it, k) => {
+    const n = sess.rounds[k].refs.length;
+    if (!Array.isArray(it) || it.length !== n) return null;
     const out = []; let any = false;
     for (const x of it) {
       if (!x || typeof x !== 'object' || !Number.isInteger(x.r) || x.r < 0 || x.r > 5 || typeof x.c !== 'string') return null;
@@ -2580,13 +2592,15 @@ function startHost(){
     }
     return any ? out : null;
   };
-  const stateMsg = () => ({ t:'state', title:sess.title, instr:sess.instr, refs:names(), audio:sess.refs.map(r => r.audio ? { size:r.audio.size, type:r.audio.type, url:r.audio.url || '' } : null), open:sess.open });
+  const stateMsg = () => { const rd = sess.rounds[sess.cur]; return { t:'state', title:sess.title, instr:sess.instr, round:sess.cur, nRounds:sess.rounds.length, roundName:rd.name,
+    refs:rd.refs.map(r => r.name), audio:rd.refs.map(r => r.audio ? { size:r.audio.size, type:r.audio.type, url:r.audio.url || '' } : null), open:sess.open }; };
   const broadcast = () => conns.forEach(c => { if (c.open) { try { c.send(stateMsg()); } catch(e){} } });
   const openConns = () => [...conns].filter(c => c.open).length;
-  const voters = () => Object.keys(sess.votes).length;
-  const stats = () => sess.refs.map((_, i) => {
+  const votesOf = k => Object.values(sess.votes).map(v => Array.isArray(v) ? v[k] : null).filter(Boolean);
+  const voters = k => votesOf(k).length;
+  const stats = k => sess.rounds[k].refs.map((_, i) => {
     let sum = 0, n = 0; const cm = [];
-    Object.values(sess.votes).forEach(it => { const x = it[i]; if (!x) return; if (x.r > 0) { sum += x.r; n++; } if (x.c) cm.push({ r:x.r, c:x.c }); });
+    votesOf(k).forEach(it => { const x = it[i]; if (!x) return; if (x.r > 0) { sum += x.r; n++; } if (x.c) cm.push({ r:x.r, c:x.c }); });
     return { avg: n ? sum / n : 0, n, cm };
   });
 
@@ -2595,37 +2609,43 @@ function startHost(){
       const m = { ready:['Ready for phones','ok'], connecting:['Connecting to the broker…','warn'], reconnecting:['Reconnecting…','warn'], offline:['Offline, retrying…','bad'] }[peerStatus] || ['','warn'];
       s.textContent = m[0]; d.className = 'dot ' + m[1];
     }
-    const a = $('cConn'), b = $('cVoted'); if (a) a.textContent = openConns(); if (b) b.textContent = voters();
+    const a = $('cConn'), b = $('cVoted'); if (a) a.textContent = openConns(); if (b && sess) b.textContent = voters(sess.cur);
   }
 
   // stream one track to one phone in chunks, pausing while the connection's send buffer is full
-  async function serveAudio(conn, i){
-    const r = sess.refs[i]; if (!r || !r.audio || r.audio.url) return;
-    conn._busy = conn._busy || new Set(); if (conn._busy.has(i)) return; conn._busy.add(i);
+  async function serveAudio(conn, k, i){
+    const rd = sess.rounds[k], r = rd && rd.refs[i]; if (!r || !r.audio || r.audio.url) return;
+    conn._busy = conn._busy || new Set(); const key = k + ':' + i; if (conn._busy.has(key)) return; conn._busy.add(key);
     try {
       const blob = await fGet(r.id);
-      if (!blob) { conn.send({ t:'anone', i }); return; }
+      if (!blob) { conn.send({ t:'anone', k, i }); return; }
       const CH = 128 * 1024, n = Math.ceil(blob.size / CH);
-      conn.send({ t:'ameta', i, size:blob.size, type:r.audio.type, n });
-      for (let k = 0; k < n; k++) {
+      conn.send({ t:'ameta', k, i, size:blob.size, type:r.audio.type, n });
+      for (let c = 0; c < n; c++) {
         if (!conn.open) return;
-        const buf = await blob.slice(k * CH, (k + 1) * CH).arrayBuffer();
+        const buf = await blob.slice(c * CH, (c + 1) * CH).arrayBuffer();
         while (conn.open && conn.dataChannel && conn.dataChannel.bufferedAmount > 1024 * 1024) await sleep(25);
         if (!conn.open) return;
-        conn.send({ t:'achunk', i, k, buf });
+        conn.send({ t:'achunk', k, i, k2:c, buf });
       }
-    } catch(e){ } finally { conn._busy.delete(i); }
+    } catch(e){ } finally { conn._busy.delete(key); }
   }
 
   function onData(conn, d){
     if (!d || typeof d !== 'object') return;
     const vid = typeof d.vid === 'string' && /^[a-f0-9]{8,40}$/.test(d.vid) ? d.vid : null;
-    if (d.t === 'hello') { conn.send(stateMsg()); if (vid && sess.votes[vid]) conn.send({ t:'ack', items:sess.votes[vid] }); }
-    else if (d.t === 'geta') { if (Number.isInteger(d.i) && sess.refs[d.i]) serveAudio(conn, d.i); }
+    if (d.t === 'hello') {
+      conn.send(stateMsg());
+      const v = vid && sess.votes[vid]; if (v && v[sess.cur]) conn.send({ t:'ack', round:sess.cur, items:v[sess.cur] });
+    }
+    else if (d.t === 'geta') { if (Number.isInteger(d.k) && Number.isInteger(d.i) && sess.rounds[d.k] && sess.rounds[d.k].refs[d.i]) serveAudio(conn, d.k, d.i); }
     else if (d.t === 'vote' && vid) {
+      const k = d.round;
+      if (!Number.isInteger(k) || k !== sess.cur) { conn.send({ t:'rej', reason:'round' }); return; }
       if (!sess.open) { conn.send({ t:'rej', reason:'closed' }); return; }
-      const it = validItems(d.items); if (!it) { conn.send({ t:'rej', reason:'invalid' }); return; }
-      sess.votes[vid] = it; saveSess(); conn.send({ t:'ack', items:it }); updateLive();
+      const it = validItems(d.items, k); if (!it) { conn.send({ t:'rej', reason:'invalid' }); return; }
+      const arr = Array.isArray(sess.votes[vid]) ? sess.votes[vid] : (sess.votes[vid] = sess.rounds.map(() => null));
+      arr[k] = it; saveSess(); conn.send({ t:'ack', round:k, items:it }); updateLive();
     }
   }
 
@@ -2652,6 +2672,8 @@ function startHost(){
       }
     });
   }
+  function stopPeer(){ clearTimeout(peerTimer); if (peer) { try { peer.destroy(); } catch(e){} } peer = null; conns = new Set(); }
+
   function stopPeer(){ clearTimeout(peerTimer); if (peer) { try { peer.destroy(); } catch(e){} } peer = null; conns = new Set(); }
 
   // ----- screens -----
@@ -2699,13 +2721,29 @@ function startHost(){
 
   function renderSetup(){
     clear();
-    const list = h('div');
+    let rIdx = 0;
+    const list = h('div'), tabs = h('div', { class:'tabs' }), roundBar = h('div');
     let startBtn = null;
-    const busy = () => cfg.refs.some(r => up[r.id] && up[r.id].st !== 'error');
+    const refBusy = r => up[r.id] && up[r.id].st !== 'error';
+    const busy = () => cfg.rounds.some(rd => rd.refs.some(refBusy));
     const gate = () => { if (startBtn) { startBtn.disabled = busy(); startBtn.textContent = busy() ? 'Publishing tracks…' : 'Start voting'; } };
+    const drawTabs = () => {
+      tabs.textContent = '';
+      cfg.rounds.forEach((rd, k) => tabs.append(h('button', { class:'tab' + (k === rIdx ? ' on' : ''), onclick:() => { rIdx = k; drawAll(); } }, (rd.name.trim() || 'Round ' + (k + 1)) + (rd.refs.some(refBusy) ? ' …' : ''))));
+      if (cfg.rounds.length < 6) tabs.append(h('button', { class:'tab add', onclick:() => { cfg.rounds.push(newRound('Round ' + (cfg.rounds.length + 1), 5)); rIdx = cfg.rounds.length - 1; saveCfg(); drawAll(); } }, '+ Add round'));
+    };
+    const drawRoundBar = () => {
+      roundBar.textContent = '';
+      const rd = cfg.rounds[rIdx];
+      const nm = h('input', { type:'text', value:rd.name, maxlength:'40', 'aria-label':'Round name', placeholder:'Round ' + (rIdx + 1) });
+      nm.addEventListener('input', () => { rd.name = nm.value; saveCfg(); drawTabs(); });
+      roundBar.append(h('div', { class:'row' }, nm, cfg.rounds.length > 1 ? armedBtn('Remove round', 'Click again to remove', () => {
+        rd.refs.forEach(r => { fDel(r.id); delete up[r.id]; }); cfg.rounds.splice(rIdx, 1); rIdx = Math.max(0, rIdx - 1); saveCfg(); drawAll(); }) : null));
+    };
     const draw = () => {
       list.textContent = '';
-      cfg.refs.forEach((r, i) => {
+      const refs = cfg.rounds[rIdx].refs;
+      refs.forEach((r, i) => {
         const inp = h('input', { type:'text', value:r.name, maxlength:'60', 'aria-label':'Reference ' + (i + 1), placeholder:'Reference ' + (i + 1) });
         inp.addEventListener('input', () => { r.name = inp.value; saveCfg(); });
         const file = h('input', { type:'file', accept:'audio/*,.mp3,.m4a,.wav,.aac,.ogg,.flac', style:'display:none', 'data-file':i });
@@ -2714,17 +2752,18 @@ function startHost(){
         const where = !r.audio ? '' : u ? u.msg : r.audio.url ? 'hosted on GitHub ✓' : 'plays from this tab';
         const info = r.audio ? h('div', { class:'ainfo' }, h('span', { 'data-st':u ? u.st : (r.audio.url ? 'live' : 'p2p'), text:r.audio.fname + ' · ' + mb(r.audio.size) + ' · ' + where }),
           h('button', { onclick:async function(){ this.disabled = true; const bl = await fGet(r.id); if (!bl) { toast('Audio not found, upload it again'); this.disabled = false; return; } const a = h('audio', { controls:true }); a.src = URL.createObjectURL(bl); info.append(a); this.remove(); } }, '▶ Preview'),
-          h('button', { onclick:async () => { await fDel(r.id); delete up[r.id]; r.audio = null; saveCfg(); draw(); } }, 'Remove audio')) : null;
+          h('button', { onclick:async () => { await fDel(r.id); delete up[r.id]; r.audio = null; saveCfg(); draw(); drawTabs(); } }, 'Remove audio')) : null;
         list.append(h('div', { class:'refrow' },
           h('div', { class:'row' }, h('span', { class:'n', text:i + 1 }), inp, file,
             h('button', { class:'upl', onclick:() => file.click() }, r.audio ? 'Replace audio' : 'Upload audio'),
-            h('button', { class:'x', title:'Remove reference', 'aria-label':'Remove reference', onclick:() => { if (cfg.refs.length <= 3) return toast('Minimum 3 references'); fDel(r.id); cfg.refs.splice(i, 1); saveCfg(); draw(); } }, '✕')),
+            h('button', { class:'x', title:'Remove reference', 'aria-label':'Remove reference', onclick:() => { if (refs.length <= 3) return toast('Minimum 3 references per round'); fDel(r.id); delete up[r.id]; refs.splice(i, 1); saveCfg(); draw(); } }, '✕')),
           info));
       });
       gate();
     };
-    redraw = () => { if (list.isConnected) draw(); };
-    draw();
+    const drawAll = () => { drawTabs(); drawRoundBar(); draw(); };
+    redraw = () => { if (list.isConnected) { draw(); drawTabs(); } };
+    drawAll();
     const title = h('input', { type:'text', value:cfg.title, maxlength:'90' });
     title.addEventListener('input', () => { cfg.title = title.value; saveCfg(); });
     const instr = h('input', { type:'text', value:cfg.instr, maxlength:'220' });
@@ -2743,20 +2782,20 @@ function startHost(){
     ghState();
     $app.append(h('div', { class:'wrap setup' },
       h('h1', { text:'Reference Feedback' }),
-      h('p', { class:'sub', text:'Clients scan a QR code, listen to each reference on their phone, rate its Brand Fit and leave feedback. You get a spiderweb of the average Brand Fit plus every comment.' }),
+      h('p', { class:'sub', text:'Clients scan one QR code and go through the rounds on their phone. In each round they listen to the references, rate Brand Fit and leave feedback. You get a spiderweb and every comment per round.' }),
       !proto && h('div', { class:'notice', text:'This page is open as a local file. Phones can only join if it is served from a web address, such as your GitHub Pages link.' }),
       h('h2', { text:'Heading on the phones' }), title,
       h('h2', { text:'Instructions on the phones' }), instr,
-      h('h2', { text:'References and audio (one axis each)' }),
+      h('h2', { text:'Rounds, references and audio (one axis per reference)' }),
       ghBox,
       h('p', { class:'sub', style:'margin:10px 0 0', text:'Audio is optional. Use mp3 or m4a (max ' + mb(MAX_AUDIO) + ' each). Without cloud hosting, tracks are sent to phones from this tab.' }),
-      list,
-      h('div', { class:'btns' }, h('button', { onclick:() => { if (cfg.refs.length >= 16) return toast('Maximum 16 references'); cfg.refs.push({ id:randHex(5), name:'Reference ' + (cfg.refs.length + 1), audio:null }); saveCfg(); draw(); const ins = list.querySelectorAll('input[type=text]'); ins[ins.length - 1].focus(); ins[ins.length - 1].select(); } }, '+ Add reference')),
+      tabs, roundBar, list,
+      h('div', { class:'btns' }, h('button', { onclick:() => { const refs = cfg.rounds[rIdx].refs; if (refs.length >= 16) return toast('Maximum 16 references'); refs.push(newRef(refs.length + 1)); saveCfg(); draw(); const ins = list.querySelectorAll('input[type=text]'); ins[ins.length - 1].focus(); ins[ins.length - 1].select(); } }, '+ Add reference')),
       h('div', { class:'btns', style:'margin-top:28px' }, startBtn = h('button', { class:'primary', onclick:() => {
         if (busy()) return;
-        const refs = cfg.refs.map((r, i) => ({ id:r.id, name:r.name.trim() || 'Reference ' + (i + 1), audio:r.audio ? Object.assign({}, r.audio) : null }));
-        sess = { code:newCode(), title:cfg.title.trim() || 'Brand Fit: rate the references', instr:cfg.instr.trim(), refs, votes:{}, open:true };
-        saveSess(); renderLive(); startPeer(0);
+        const rounds = cfg.rounds.map((rd, k) => ({ name:rd.name.trim() || 'Round ' + (k + 1), refs:rd.refs.map((r, i) => ({ id:r.id, name:r.name.trim() || 'Reference ' + (i + 1), audio:r.audio ? Object.assign({}, r.audio) : null })) }));
+        sess = { code:newCode(), title:cfg.title.trim() || 'Brand Fit: rate the references', instr:cfg.instr.trim(), rounds, cur:0, votes:{}, open:true };
+        view = 0; saveSess(); renderLive(); startPeer(0);
       } }, 'Start voting'))
     ));
     gate();
@@ -2767,57 +2806,93 @@ function startHost(){
     const url = location.origin + location.pathname + '?s=' + sess.code;
     const proto = location.protocol === 'http:' || location.protocol === 'https:';
     const qrBox = h('div', { class:'qrbox' }); qrBox.innerHTML = qrSvg(url);
-    const withAudio = sess.refs.filter(r => r.audio && !r.audio.url).length;
+    const nR = sess.rounds.length, withAudio = sess.rounds.reduce((a, rd) => a + rd.refs.filter(r => r.audio && !r.audio.url).length, 0);
     $app.append(h('div', { class:'wrap' },
+      nR > 1 && h('div', { class:'roundtag', text:'Round ' + (sess.cur + 1) + ' of ' + nR + ' · ' + rname(sess.cur) }),
       h('h1', { text:sess.title }),
-      h('p', { class:'sub', text:'Scan to listen, rate Brand Fit and leave feedback. The result stays hidden until you close voting.' + (withAudio ? ' Keep this tab open: some tracks play from here.' : ' Keep this tab open to collect the votes.') }),
+      h('p', { class:'sub', text:'Scan once to join. Phones follow the rounds automatically. The result stays hidden until you close voting.' + (withAudio ? ' Keep this tab open: some tracks play from here.' : ' Keep this tab open to collect the votes.') }),
       !proto && h('div', { class:'notice', text:'This page is open as a local file, so phones cannot reach it. Open it from its web address instead.' }),
       h('div', { class:'live' },
         qrBox,
         h('div', {},
           h('div', { class:'stats' },
-            h('div', {}, h('div', { class:'big', id:'cVoted', text:'0' }), h('div', { class:'bigl', text:'Voted' })),
+            h('div', {}, h('div', { class:'big', id:'cVoted', text:'0' }), h('div', { class:'bigl', text:'Voted this round' })),
             h('div', {}, h('div', { class:'big', id:'cConn', text:'0' }), h('div', { class:'bigl', text:'Connected' }))),
           h('div', { class:'status' }, h('span', { class:'dot', id:'dot' }), h('span', { id:'st' })),
           h('div', { class:'url', text:url }),
           h('div', { class:'btns', style:'margin:12px 0 26px' }, h('button', { onclick:() => copy(url, 'Link copied') }, 'Copy link')),
           h('div', { class:'btns' },
-            h('button', { class:'primary', onclick:() => { sess.open = false; saveSess(); broadcast(); render(); } }, 'Close voting & show the web'),
+            h('button', { class:'primary', onclick:() => { sess.open = false; saveSess(); broadcast(); view = sess.cur; render(); } }, 'Close voting & show the web'),
             armedBtn('New session', 'Click again to discard all votes', () => { stopPeer(); sess = null; lsDel(SESS); render(); }))
         ))
     ));
     updateLive();
   }
 
-  function renderResults(){
+  const resultText = k => {
+    const st = stats(k), nm = names(k), n = voters(k), order = nm.map((_, i) => i).sort((a, b) => st[b].avg - st[a].avg || st[b].n - st[a].n || a - b);
+    return sess.title + ' · ' + rname(k) + '\nBrand Fit, average rating 1–5 · ' + n + ' voter' + (n === 1 ? '' : 's') + '\n\n' + order.map(i =>
+      `${nm[i]}: ${st[i].n ? st[i].avg.toFixed(1) : '–'} Brand Fit (${st[i].n} rating${st[i].n === 1 ? '' : 's'})` +
+      st[i].cm.map(c => `\n  - ${c.r ? '[' + c.r + '/5] ' : ''}${c.c.replace(/\s*\n\s*/g, ' ')}`).join('')).join('\n\n');
+  };
+  const tabBar = () => {
+    const nR = sess.rounds.length; if (nR < 2) return null;
+    const t = sess.rounds.map((rd, k) => h('button', { class:'tab' + (view === k ? ' on' : ''), disabled:k > sess.cur, onclick:() => { view = k; render(); } }, rd.name));
+    if (sess.cur > 0 || !sess.open) t.push(h('button', { class:'tab' + (view === -1 ? ' on' : ''), disabled:sess.cur < 1, onclick:() => { view = -1; render(); } }, 'All rounds'));
+    return h('div', { class:'tabs' }, t);
+  };
+  const newSessBtn = () => armedBtn('New session', 'Click again to start over', () => { stopPeer(); sess = null; lsDel(SESS); render(); });
+  function startRound(k){ sess.cur = k; sess.open = true; view = k; saveSess(); broadcast(); render(); }
+
+  function renderOverview(){
     clear();
-    const st = stats(), n = voters(), nm = names();
+    const cards = [];
+    for (let k = 0; k <= sess.cur; k++) {
+      const st = stats(k), nm = names(k), n = voters(k);
+      const chart = h('div', { class:'chart-wrap' }); chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${buildWeb(nm, st, rname(k))}</svg>`;
+      cards.push(h('div', { class:'card' }, h('h3', { text:rname(k) + ' · ' + n + ' voter' + (n === 1 ? '' : 's') }), chart,
+        h('div', { class:'btns', style:'margin-top:12px' }, h('button', { onclick:() => copy(webSvg(nm, st, rname(k)), 'SVG copied') }, 'Copy SVG'))));
+    }
+    $app.append(h('div', { class:'wrap' },
+      h('h1', { text:sess.title }), h('p', { class:'sub', text:'All rounds · average Brand Fit rating (1–5) per reference' }), tabBar(),
+      h('div', { class:'ovgrid' }, cards),
+      h('div', { class:'btns', style:'margin-top:24px' },
+        h('button', { onclick:() => { let t = ''; for (let k = 0; k <= sess.cur; k++) t += (t ? '\n\n----------\n\n' : '') + resultText(k); copy(t, 'All rounds copied'); } }, 'Copy all results + feedback'),
+        newSessBtn())));
+  }
+
+  function renderResults(){
+    if (view < -1 || view > sess.cur) view = sess.cur;
+    if (view === -1) return renderOverview();
+    clear();
+    const k = view, st = stats(k), n = voters(k), nm = names(k), nR = sess.rounds.length;
     const nComments = st.reduce((a, s) => a + s.cm.length, 0);
     const order = nm.map((_, i) => i).sort((a, b) => st[b].avg - st[a].avg || st[b].n - st[a].n || a - b);
     const top = st[order[0]].n ? st[order[0]].avg : -1;
-    const chart = h('div', { class:'chart-wrap' }); chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${buildWeb(nm, st)}</svg>`;
+    const chart = h('div', { class:'chart-wrap' }); chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${buildWeb(nm, st, nR > 1 ? rname(k) : '')}</svg>`;
     const rows = order.map(i => h('tr', { class: st[i].n && st[i].avg === top ? 'top' : '' },
       h('td', { class:'name', text:nm[i] }),
       h('td', { class:'num', text:st[i].n ? st[i].avg.toFixed(1) : '–' }),
       h('td', { class:'num', text:st[i].n + (st[i].n === 1 ? ' rating' : ' ratings') })));
-    const text = () => sess.title + '\nBrand Fit, average rating 1–5 · ' + n + ' voter' + (n === 1 ? '' : 's') + '\n\n' + order.map(i =>
-      `${nm[i]}: ${st[i].n ? st[i].avg.toFixed(1) : '–'} Brand Fit (${st[i].n} rating${st[i].n === 1 ? '' : 's'})` +
-      st[i].cm.map(c => `\n  - ${c.r ? '[' + c.r + '/5] ' : ''}${c.c.replace(/\s*\n\s*/g, ' ')}`).join('')).join('\n\n');
     const feedback = nm.map((name, i) => h('div', { class:'card fbcard' },
       h('h3', {}, h('div', { text:name }), h('span', { text: st[i].n ? st[i].avg.toFixed(1) + ' / 5' : '' })),
       st[i].cm.length ? st[i].cm.map(c => h('div', { class:'cm' }, h('b', { class:c.r ? '' : 'none', text:c.r || '–' }), h('div', { text:c.c }))) : h('div', { class:'none-txt', text:'No comments' })));
+    const isCur = k === sess.cur, hasNext = sess.cur < nR - 1;
     $app.append(h('div', { class:'wrap' },
+      nR > 1 && h('div', { class:'roundtag', text:'Round ' + (k + 1) + ' of ' + nR + ' · ' + rname(k) }),
       h('h1', { text:sess.title }),
       h('p', { class:'sub', text:n + ' voter' + (n === 1 ? '' : 's') + ' · ' + nComments + ' comment' + (nComments === 1 ? '' : 's') + ' · each point is the average Brand Fit rating (1–5) of that reference' }),
+      tabBar(),
       h('div', { class:'results' }, chart,
         h('div', {},
           h('h2', { text:'Brand Fit, average rating', style:'margin-top:0' }),
           h('table', {}, h('tbody', {}, rows)),
           h('div', { class:'btns', style:'margin-top:20px' },
-            h('button', { onclick:() => copy(webSvg(nm, st), 'SVG copied') }, 'Copy SVG'),
-            h('button', { onclick:() => copy(text(), 'Results and feedback copied') }, 'Copy results + feedback'),
-            h('button', { onclick:() => { sess.open = true; saveSess(); broadcast(); render(); } }, 'Reopen voting'),
-            armedBtn('New session', 'Click again to start over', () => { stopPeer(); sess = null; lsDel(SESS); render(); })))),
+            isCur && hasNext && h('button', { class:'primary', onclick:() => startRound(sess.cur + 1) }, 'Start ' + rname(sess.cur + 1) + ' →'),
+            h('button', { onclick:() => copy(webSvg(nm, st, nR > 1 ? rname(k) : ''), 'SVG copied') }, 'Copy SVG'),
+            h('button', { onclick:() => copy(resultText(k), 'Results and feedback copied') }, 'Copy results + feedback'),
+            isCur && h('button', { onclick:() => { sess.open = true; saveSess(); broadcast(); render(); } }, 'Reopen voting'),
+            newSessBtn()))),
       h('h2', { text:'Feedback per reference' }),
       h('div', { class:'fbgrid' }, feedback)
     ));
@@ -2833,12 +2908,12 @@ function startHost(){
 function startVoter(code){
   const VID = 'smref-vid-v1', PKEY = 'smref-draft-' + code;
   let vid = lsGet(VID); if (typeof vid !== 'string' || !/^[a-f0-9]{8,40}$/.test(vid)) { vid = randHex(12); lsSet(VID, vid); }
-  const draft = lsGet(PKEY) || {};
-  let state = null, rat = Array.isArray(draft.r) ? draft.r : [], com = Array.isArray(draft.c) ? draft.c : [];
+  const drafts = (() => { const d = lsGet(PKEY); return d && typeof d === 'object' && !Array.isArray(d) && !('r' in d) ? d : {}; })();
+  let state = null, curRound = null, rat = [], com = [];
   let sent = null, conn = null, peer = null, link = 'Connecting…', msg = '', msgOk = false, timer = null;
   let sig = '', els = [], subEl = null, barEl = null, barBtn = null, barMsg = null, queue = [];
   const audio = {};      // i -> { st:'idle'|'loading'|'ready'|'none', wanted, got, size, n, cnt, parts, type, url, el, barEl, txtEl }
-  const saveDraft = () => lsSet(PKEY, { r:rat, c:com });
+  const saveDraft = () => { if (curRound === null) return; drafts[curRound] = { r:rat, c:com }; lsSet(PKEY, drafts); };
   const items = () => state.refs.map((_, i) => ({ r:rat[i] || 0, c:(com[i] || '').trim().slice(0, MAXC) }));
 
   function drawJoin(){
@@ -2855,7 +2930,7 @@ function startVoter(code){
     const a = audio[i] || (audio[i] = { st:'idle' });
     if (a.st === 'loading' || a.st === 'ready') return;
     a.st = 'loading'; a.wanted = true; a.got = 0; a.cnt = 0; a.parts = null; paintPlayer(i);
-    if (conn && conn.open) conn.send({ t:'geta', i });
+    if (conn && conn.open) conn.send({ t:'geta', k:curRound, i });
   }
   function paintHosted(i, meta){
     const a = audio[i] || (audio[i] = { st:'idle' }), p = els[i].player; p.textContent = '';
@@ -2888,11 +2963,12 @@ function startVoter(code){
     a.barEl.style.width = pc + '%'; a.txtEl.textContent = a.size ? 'Loading track… ' + pc + '%' : 'Loading track…';
   }
   function onAudio(d){
+    if (d.k !== curRound) return;
     const i = d.i, a = audio[i]; if (!a || a.st !== 'loading') return;
     if (d.t === 'anone') { a.st = 'none'; paintPlayer(i); pump(); return; }
     if (d.t === 'ameta') { a.size = d.size; a.n = d.n; a.type = d.type || 'audio/mpeg'; a.parts = new Array(d.n); a.cnt = 0; a.got = 0; updateProg(i); return; }
-    if (d.t === 'achunk' && a.parts && Number.isInteger(d.k) && d.k >= 0 && d.k < a.n && !a.parts[d.k]) {
-      const buf = d.buf; a.parts[d.k] = buf; a.cnt++; a.got += buf.byteLength || buf.size || 0; updateProg(i);
+    if (d.t === 'achunk' && a.parts && Number.isInteger(d.k2) && d.k2 >= 0 && d.k2 < a.n && !a.parts[d.k2]) {
+      const buf = d.buf; a.parts[d.k2] = buf; a.cnt++; a.got += buf.byteLength || buf.size || 0; updateProg(i);
       if (a.cnt === a.n) { a.url = URL.createObjectURL(new Blob(a.parts, { type:a.type })); a.parts = null; a.st = 'ready'; paintPlayer(i); pump(); }
     }
   }
@@ -2927,6 +3003,7 @@ function startVoter(code){
     barBtn = h('button', { class:'primary', onclick:send }); barMsg = h('div', { class:'msg' });
     barEl = h('div', { class:'bar' }, h('div', { class:'inner' }, barMsg, barBtn));
     $app.append(h('div', { class:'phone' },
+      state.nRounds > 1 && h('div', { class:'roundtag', text:'Round ' + (state.round + 1) + ' of ' + state.nRounds + ' · ' + state.roundName }),
       h('h1', { text:state.title }), subEl,
       hasAudio && h('button', { class:'loadall', onclick:() => { queue = state.audio.map((m, i) => m && !m.url ? i : -1).filter(i => i >= 0 && (!audio[i] || audio[i].st === 'idle')); pump(); } }, 'Load all tracks'),
       cards, barEl));
@@ -2935,7 +3012,7 @@ function startVoter(code){
   }
   function applyOpen(){
     const open = state.open;
-    subEl.textContent = open ? (state.instr || 'Rate the Brand Fit of each reference and leave a comment.') : 'Voting is closed. Thank you!';
+    subEl.textContent = open ? (state.instr || 'Rate the Brand Fit of each reference and leave a comment.') : (state.round < state.nRounds - 1 ? 'This round is closed. The next one starts shortly, keep this page open.' : 'Voting is closed. Thank you!');
     els.forEach(e => { e.stars.forEach(b => { b.disabled = !open; }); e.fb.disabled = !open; });
     barEl.style.display = open ? '' : 'none';
   }
@@ -2949,21 +3026,26 @@ function startVoter(code){
   }
   function send(){
     if (!conn || !conn.open) return;
-    conn.send({ t:'vote', vid, items:items() }); msg = 'Sending…'; msgOk = false; updateBar();
+    conn.send({ t:'vote', vid, round:curRound, items:items() }); msg = 'Sending…'; msgOk = false; updateBar();
   }
 
   function onData(d){
     if (!d || typeof d !== 'object') return;
     if (d.t === 'state' && Array.isArray(d.refs)) {
-      const s2 = JSON.stringify([d.title, d.instr, d.refs, d.audio]);
+      if (curRound !== d.round) {
+        Object.keys(audio).forEach(k => { try { if (audio[k].el) audio[k].el.pause(); } catch(e){} delete audio[k]; });
+        curRound = d.round; queue = []; sent = null; msg = ''; msgOk = false; sig = '';
+        const dr = drafts[curRound] || {}; rat = Array.isArray(dr.r) ? dr.r : []; com = Array.isArray(dr.c) ? dr.c : [];
+      }
+      const s2 = JSON.stringify([d.title, d.instr, d.round, d.nRounds, d.roundName, d.refs, d.audio]);
       state = d;
       if (!els.length || s2 !== sig) { sig = s2; build(); } else applyOpen();
-    } else if (d.t === 'ack' && Array.isArray(d.items)) {
+    } else if (d.t === 'ack' && Array.isArray(d.items) && d.round === curRound) {
       sent = d.items;
       if (!rat.some(Boolean) && !com.some(Boolean)) { rat = d.items.map(x => x.r); com = d.items.map(x => x.c); saveDraft(); els.forEach((e, i) => { paintStars(i); e.fb.value = com[i] || ''; }); }
       msg = 'Your feedback is in ✓'; msgOk = true; updateBar();
     } else if (d.t === 'rej') {
-      msg = d.reason === 'closed' ? 'Voting has just closed.' : 'That did not go through, try again.'; msgOk = false; updateBar();
+      msg = d.reason === 'closed' ? 'Voting has just closed.' : d.reason === 'round' ? 'That round has moved on.' : 'That did not go through, try again.'; msgOk = false; updateBar();
     } else if (d.t === 'ameta' || d.t === 'achunk' || d.t === 'anone') onAudio(d);
   }
 
