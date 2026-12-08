@@ -25,6 +25,7 @@
   .sub { color:var(--dim); margin:0 0 18px; line-height:1.5; }
   .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
   .row .n { width:26px; color:var(--dim); text-align:right; flex:none; font-variant-numeric:tabular-nums; }
+  .row button.mv { padding:8px 10px; color:var(--dim); flex:none; }
   .row button.x { padding:8px 12px; color:var(--dim); flex:none; }
   .btns { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:22px; }
@@ -2756,6 +2757,8 @@ function startHost(){
         list.append(h('div', { class:'refrow' },
           h('div', { class:'row' }, h('span', { class:'n', text:i + 1 }), inp, file,
             h('button', { class:'upl', onclick:() => file.click() }, r.audio ? 'Replace audio' : 'Upload audio'),
+            h('button', { class:'mv', title:'Move up', 'aria-label':'Move up', disabled:i === 0, onclick:() => { [refs[i - 1], refs[i]] = [refs[i], refs[i - 1]]; saveCfg(); draw(); } }, '▲'),
+            h('button', { class:'mv', title:'Move down', 'aria-label':'Move down', disabled:i === refs.length - 1, onclick:() => { [refs[i + 1], refs[i]] = [refs[i], refs[i + 1]]; saveCfg(); draw(); } }, '▼'),
             h('button', { class:'x', title:'Remove reference', 'aria-label':'Remove reference', onclick:() => { if (refs.length <= 3) return toast('Minimum 3 references per round'); fDel(r.id); delete up[r.id]; refs.splice(i, 1); saveCfg(); draw(); } }, '✕')),
           info));
       });
