@@ -4,6 +4,7 @@ Live client voting for music references. Clients scan a QR code, listen to each 
 
 ## Use
 
+0. The start screen lists your **projects** (one per client or workshop). Create one, or open an existing one.
 1. Open the published page on your laptop (this is the host screen).
 2. Set up one or more **rounds** (tabs on the setup screen), each with its own references and optional audio (mp3 or m4a, max 40 MB per file), then click **Start voting** and show the QR code. Clients scan once.
 3. Clients scan, tap to load and play each track, rate its Brand Fit and leave feedback. They can change it until you close voting.
@@ -25,3 +26,8 @@ Static single file, no build step. Enable GitHub Pages (Settings → Pages → d
 ## Rounds
 
 A session can have up to 6 rounds, each with its own references and spiderweb. Phones show only the current round. When you close a round's voting and click **Start next round**, every connected phone moves on automatically with no rescan. Earlier rounds stay viewable on the results screen, and **All rounds** shows every web side by side with a button to copy all results and feedback.
+
+
+## Projects
+
+Each project keeps its own rounds, references, audio and results, so you can prepare several side by side. The project list shows what is live and what has saved results. Only one project can be connected to phones at a time. Going back to the list keeps a live session running. Starting a second project while voting is open in another asks for a second click, and opening a project with a saved session resumes it with the same QR code. Projects are stored in the host browser, so use the same browser and computer for a project's whole life.

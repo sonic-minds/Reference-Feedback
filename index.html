@@ -11,7 +11,7 @@
   :root { --bg:#121212; --panel:#1c1c1c; --line:#2e2e2e; --text:#ececec; --dim:#8d8d8d; --accent:#FFE600; }
   * { box-sizing:border-box; }
   html,body { margin:0; min-height:100%; background:var(--bg); color:var(--text); font-family:Overpass,system-ui,-apple-system,"Segoe UI",sans-serif; font-size:16px; }
-  button { font:inherit; color:var(--text); background:#262626; border:1px solid var(--line); border-radius:8px; padding:10px 16px; cursor:pointer; }
+  button { white-space:nowrap; font:inherit; color:var(--text); background:#262626; border:1px solid var(--line); border-radius:8px; padding:10px 16px; cursor:pointer; }
   button:hover:not(:disabled) { border-color:#4a4a4a; background:#2d2d2d; }
   button:disabled { opacity:.45; cursor:default; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#1a1a1a; font-weight:600; }
@@ -104,6 +104,10 @@
 .tab{padding:8px 16px;border-radius:999px}.tab.on,.tab.on:hover:not(:disabled){background:var(--accent);border-color:var(--accent);color:#1a1a1a;font-weight:600}.tab:disabled{opacity:.35;cursor:default}.tab.add{border-style:dashed;color:var(--dim)}
 .roundtag{display:inline-block;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin:0 0 6px;font-weight:600}
 .ovgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(400px,1fr));gap:20px;margin-top:8px}.ovgrid h3{margin:0 0 10px;font-size:18px;font-weight:600}
+.topbar{display:flex;align-items:center;gap:12px;margin:0 0 18px}.topbar .back{padding:6px 12px;font-size:14px}.pname{color:var(--dim);font-size:14px}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin-top:14px}
+.pcard input.pn{font-size:20px;font-weight:600;background:transparent;border:1px solid transparent;padding:4px 6px;margin-left:-6px;width:calc(100% + 6px)}.pcard input.pn:hover,.pcard input.pn:focus{border-color:var(--line)}
+.pcard.islive{border-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -2454,7 +2458,7 @@ function lsGet(k){ try { return JSON.parse(localStorage.getItem(k)); } catch(e){
 function lsSet(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
 function lsDel(k){ try { localStorage.removeItem(k); } catch(e){} }
 function peerOpts(){
-  const o = { debug: 0 };
+  const o = { debug: +q.get('peerdebug') || 0 };
   if (q.get('peerhost')) { // test hook: use a different signalling server
     o.host = q.get('peerhost'); o.port = +q.get('peerport') || 9000; o.path = q.get('peerpath') || '/'; o.secure = q.get('peersecure') === '1';
     o.config = { iceServers: [] };
@@ -2564,22 +2568,31 @@ const mb = n => (n / 1048576 < 10 ? (n / 1048576).toFixed(1) : Math.round(n / 10
 //  HOST
 // =====================================================================
 function startHost(){
-  const CFG = 'smref-cfg-v4', SESS = 'smref-sess-v4';
+  const STORE = 'smref-projects-v5';
   const newRef = n => ({ id:randHex(5), name:'Reference ' + n, audio:null });
   const newRound = (name, n) => ({ name, refs:Array.from({ length:n }, (_, i) => newRef(i + 1)) });
   const okRefs = refs => Array.isArray(refs) && refs.length >= 3 && refs.every(r => r && typeof r.id === 'string' && typeof r.name === 'string');
   const DEF_INSTR = 'Listen to each reference and rate how well it fits your brand, from 1 (poor fit) to 5 (perfect fit). Leave a short comment on why.';
-  let cfg = lsGet(CFG);
-  if (!cfg) { const old = lsGet('smref-cfg-v3'); if (old && okRefs(old.refs)) cfg = { title:old.title, instr:old.instr, rounds:[{ name:'Round 1', refs:old.refs }] }; }
-  if (!cfg || !Array.isArray(cfg.rounds) || !cfg.rounds.length || !cfg.rounds.every(r => r && typeof r.name === 'string' && okRefs(r.refs))) {
-    cfg = { title:'Brand Fit: rate the references', instr:DEF_INSTR, rounds:[newRound('Round 1', 5), newRound('Round 2', 5), newRound('Round 3', 5)] };
+  const defaultCfg = () => ({ title:'Brand Fit: rate the references', instr:DEF_INSTR, rounds:[newRound('Round 1', 5), newRound('Round 2', 5), newRound('Round 3', 5)] });
+  const okCfg = c => !!(c && Array.isArray(c.rounds) && c.rounds.length && c.rounds.every(r => r && typeof r.name === 'string' && okRefs(r.refs)));
+  const okSess = x => !!(x && Array.isArray(x.rounds) && x.rounds.length && Number.isInteger(x.cur) && x.rounds[x.cur] && x.votes && typeof x.votes === 'object');
+  let store = lsGet(STORE);
+  if (!store || !Array.isArray(store.projects)) {
+    store = { projects:[], live:null };
+    // carry over the single setup and session from the previous version
+    let c = lsGet('smref-cfg-v4'); const s0 = lsGet('smref-sess-v4');
+    if (!okCfg(c)) { const old = lsGet('smref-cfg-v3'); c = old && okRefs(old.refs) ? { title:old.title || 'Brand Fit: rate the references', instr:old.instr || DEF_INSTR, rounds:[{ name:'Round 1', refs:old.refs }] } : null; }
+    if (okCfg(c) || okSess(s0)) { const id = randHex(5); store.projects.push({ id, name:'My first project', created:Date.now(), updated:Date.now(), cfg:okCfg(c) ? c : defaultCfg(), sess:okSess(s0) ? s0 : null }); if (okSess(s0)) store.live = id; }
   }
-  let sess = lsGet(SESS);   // { code, title, instr, rounds:[{name, refs:[{id,name,audio}]}], cur, votes:{vid:[items|null per round]}, open }
-  if (sess && !(Array.isArray(sess.rounds) && sess.rounds.length && Number.isInteger(sess.cur) && sess.rounds[sess.cur] && sess.votes && typeof sess.votes === 'object')) sess = null;
+  store.projects = store.projects.filter(p => p && typeof p.id === 'string' && okCfg(p.cfg));
+  store.projects.forEach(p => { if (!okSess(p.sess)) p.sess = null; if (typeof p.name !== 'string' || !p.name.trim()) p.name = 'Untitled project'; });
+  const saveStore = () => lsSet(STORE, store);
+  let proj = null, cfg = null;      // the project on screen and its setup
+  let live = null, sess = null;     // the project connected to phones and its session
+  let mode = 'list';
   let peer = null, conns = new Set(), peerStatus = 'connecting', peerTimer = null;
-  let view = sess ? sess.cur : 0;           // results screen: round index, or -1 for the overview
-  const saveSess = () => lsSet(SESS, sess);
-  const saveCfg = () => lsSet(CFG, cfg);
+  let view = 0;                     // results screen: round index, or -1 for the overview
+  const saveSess = saveStore, saveCfg = saveStore;
   const names = k => sess.rounds[k].refs.map(r => r.name);
   const rname = k => sess.rounds[k].name;
 
@@ -2609,7 +2622,7 @@ function startHost(){
 
   function updateLive(){
     const s = $('st'), d = $('dot'); if (s && d) {
-      const m = { ready:['Ready for phones','ok'], connecting:['Connecting to the broker…','warn'], reconnecting:['Reconnecting…','warn'], offline:['Offline, retrying…','bad'] }[peerStatus] || ['','warn'];
+      const m = { ready:['Ready for phones','ok'], connecting:['Connecting to the broker…','warn'], reconnecting:['Reconnecting…','warn'], waiting:['Waiting for the broker to release this link, up to a minute…','warn'], offline:['Offline, retrying…','bad'] }[peerStatus] || ['','warn'];
       s.textContent = m[0]; d.className = 'dot ' + m[1];
     }
     const a = $('cConn'), b = $('cVoted'); if (a) a.textContent = openConns(); if (b && sess) b.textContent = voters(sess.cur);
@@ -2652,35 +2665,97 @@ function startHost(){
     }
   }
 
+  // PeerJS emits 'disconnected' from inside destroy(); mark the peer dead first so we never reconnect a peer we closed on purpose
+  function killPeer(){ if (peer) { peer._dead = true; try { peer.destroy(); } catch(e){} } peer = null; }
   function startPeer(retry){
-    clearTimeout(peerTimer);
-    if (peer) { try { peer.destroy(); } catch(e){} }
+    clearTimeout(peerTimer); killPeer();
     conns = new Set(); peerStatus = 'connecting'; updateLive();
-    peer = new Peer(PEER_PREFIX + sess.code, peerOpts());
-    peer.on('open', () => { peerStatus = 'ready'; updateLive(); });
-    peer.on('connection', conn => {
+    const pr = peer = new Peer(PEER_PREFIX + sess.code, peerOpts());
+    const stale = () => pr._dead || peer !== pr;
+    pr.on('open', () => { if (stale()) return; peerStatus = 'ready'; updateLive(); });
+    pr.on('connection', conn => {
+      if (stale()) { try { conn.close(); } catch(e){} return; }
       conns.add(conn);
       conn.on('open', () => { try { conn.send(stateMsg()); } catch(e){} updateLive(); });
       conn.on('data', d => { try { onData(conn, d); } catch(e){} });
       conn.on('close', () => { conns.delete(conn); updateLive(); });
       conn.on('error', () => { conns.delete(conn); updateLive(); });
     });
-    peer.on('disconnected', () => { peerStatus = 'reconnecting'; updateLive(); try { peer.reconnect(); } catch(e){} });
-    peer.on('error', err => {
+    pr.on('disconnected', () => { if (stale() || peerStatus === 'waiting') return; peerStatus = 'reconnecting'; updateLive(); try { pr.reconnect(); } catch(e){} });
+    pr.on('error', err => {
+      if (stale()) return;
       if (err.type === 'unavailable-id') {
-        if (retry < 8) peerTimer = setTimeout(() => startPeer(retry + 1), 2500);
+        // the broker may still hold a closed link for a moment: keep the same code so phones can find us again
+        peerStatus = 'waiting'; updateLive(); clearTimeout(peerTimer);
+        if (retry < 48) peerTimer = setTimeout(() => startPeer(retry + 1), 2500);
         else { sess.code = newCode(); saveSess(); render(); startPeer(0); }
       } else if (['network','server-error','socket-error','socket-closed'].includes(err.type)) {
-        peerStatus = 'offline'; updateLive(); peerTimer = setTimeout(() => startPeer(0), 4000);
+        peerStatus = 'offline'; updateLive(); clearTimeout(peerTimer); peerTimer = setTimeout(() => startPeer(0), 4000);
       }
     });
   }
-  function stopPeer(){ clearTimeout(peerTimer); if (peer) { try { peer.destroy(); } catch(e){} } peer = null; conns = new Set(); }
+  function stopPeer(){ clearTimeout(peerTimer); killPeer(); conns = new Set(); }
 
-  function stopPeer(){ clearTimeout(peerTimer); if (peer) { try { peer.destroy(); } catch(e){} } peer = null; conns = new Set(); }
-
-  // ----- screens -----
-  function render(){ if (!sess) renderSetup(); else if (sess.open) renderLive(); else renderResults(); }
+  // ----- projects -----
+  function render(){
+    if (mode === 'list' || !proj) return renderList();
+    if (!proj.sess) return renderSetup();
+    if (sess.open) renderLive(); else renderResults();
+  }
+  function openProject(p){
+    if (p.sess && live && live !== p && live.sess && live.sess.open) { toast('Close voting in "' + live.name + '" first.'); return; }
+    proj = p; cfg = p.cfg; mode = 'project'; p.updated = Date.now();
+    if (p.sess && live !== p) { stopPeer(); live = p; sess = p.sess; store.live = p.id; saveStore(); startPeer(0); }
+    else saveStore();
+    view = p.sess ? p.sess.cur : 0;
+    render();
+  }
+  function goList(){ mode = 'list'; proj = null; cfg = null; render(); }
+  function endSession(){   // discard this project's votes, keep its setup
+    stopPeer(); if (live === proj) { live = null; sess = null; store.live = null; }
+    proj.sess = null; saveStore(); render();
+  }
+  async function duplicateProject(p){
+    const c = JSON.parse(JSON.stringify(p.cfg));
+    for (const rd of c.rounds) for (const r of rd.refs) {
+      const old = r.id; r.id = randHex(5);
+      if (r.audio && !r.audio.url) { const bl = await fGet(old); if (bl) await fPut(r.id, bl); else r.audio = null; }
+    }
+    store.projects.push({ id:randHex(5), name:p.name + ' (copy)', created:Date.now(), updated:Date.now(), cfg:c, sess:null }); saveStore(); render();
+  }
+  function deleteProject(p){
+    if (live === p) { stopPeer(); live = null; sess = null; store.live = null; }
+    const ids = new Set(); p.cfg.rounds.forEach(rd => rd.refs.forEach(r => ids.add(r.id))); if (p.sess) p.sess.rounds.forEach(rd => rd.refs.forEach(r => ids.add(r.id)));
+    ids.forEach(id => fDel(id)); store.projects = store.projects.filter(x => x !== p); saveStore(); render();
+  }
+  const topbar = () => h('div', { class:'topbar' }, h('button', { class:'back', onclick:goList }, '← All projects'), h('span', { class:'pname', text:proj.name }));
+  function projStatus(p){
+    const nR = p.cfg.rounds.length;
+    if (!p.sess) return 'Not started · ' + nR + ' round' + (nR === 1 ? '' : 's');
+    const k = p.sess.cur, n = Object.values(p.sess.votes).filter(v => Array.isArray(v) && v[k]).length, tot = p.sess.rounds.length;
+    return (live === p ? 'LIVE · ' : 'Session saved · ') + 'Round ' + (k + 1) + ' of ' + tot + ' · ' + (p.sess.open ? 'voting open' : 'voting closed') + ' · ' + n + ' voted' + (live === p ? '' : ' · Open resumes it');
+  }
+  function renderList(){
+    clear();
+    const nm = h('input', { type:'text', placeholder:'New project name, for example a client', maxlength:'60', 'aria-label':'New project name' });
+    const create = () => { const p = { id:randHex(5), name:nm.value.trim() || 'Untitled project', created:Date.now(), updated:Date.now(), cfg:defaultCfg(), sess:null }; store.projects.push(p); saveStore(); openProject(p); };
+    nm.addEventListener('keydown', e => { if (e.key === 'Enter') create(); });
+    const cards = store.projects.slice().sort((a, b) => (live === b) - (live === a) || (b.updated || 0) - (a.updated || 0)).map(p => {
+      const name = h('input', { type:'text', value:p.name, maxlength:'60', 'aria-label':'Project name', class:'pn' });
+      name.addEventListener('input', () => { p.name = name.value.trim() || 'Untitled project'; saveStore(); });
+      return h('div', { class:'card pcard' + (live === p ? ' islive' : ''), 'data-pid':p.id },
+        name, h('div', { class:'sub', style:'margin:6px 0 12px', text:projStatus(p) }),
+        h('div', { class:'btns' },
+          h('button', { class:'primary', onclick:() => openProject(p) }, p.sess ? 'Open' : 'Set up'),
+          h('button', { onclick:() => duplicateProject(p) }, 'Duplicate'),
+          armedBtn('Delete', 'Click again to delete everything', () => deleteProject(p))));
+    });
+    $app.append(h('div', { class:'wrap' },
+      h('h1', { text:'Reference Feedback' }),
+      h('p', { class:'sub', text:'One project per client or workshop. Each keeps its own rounds, references, audio and results.' }),
+      h('div', { class:'row', style:'margin:18px 0 6px' }, nm, h('button', { class:'primary', onclick:create }, '+ New project')),
+      cards.length ? h('div', { class:'pgrid' }, cards) : h('p', { class:'sub', text:'No projects yet. Create the first one above.' })));
+  }
 
   function armedBtn(label, armedLabel, onGo){
     let armed = false;
@@ -2806,7 +2881,7 @@ function startHost(){
       h('div', { class:'btns', style:'margin-top:10px' }, h('button', { onclick:async function(){ const g = ghGet(); if (!g.token) return toast('Paste the token first'); this.disabled = true; ghStatus.textContent = 'Testing…'; try { const i = await ghInfo(g); ghStatus.textContent = 'Connected to ' + i.full_name + ' with write access ✓'; } catch(e){ ghStatus.textContent = e.message; } this.disabled = false; } }, 'Test connection')),
       ghStatus);
     ghState();
-    $app.append(h('div', { class:'wrap setup' },
+    $app.append(h('div', { class:'wrap setup' }, topbar(),
       h('h1', { text:'Reference Feedback' }),
       h('p', { class:'sub', text:'Clients scan one QR code and go through the rounds on their phone. In each round they listen to the references, rate Brand Fit and leave feedback. You get a spiderweb and every comment per round.' }),
       !proto && h('div', { class:'notice', text:'This page is open as a local file. Phones can only join if it is served from a web address, such as your GitHub Pages link.' }),
@@ -2820,8 +2895,16 @@ function startHost(){
       h('div', { class:'btns', style:'margin-top:28px' }, startBtn = h('button', { class:'primary', onclick:() => {
         if (busy()) return;
         const rounds = cfg.rounds.map((rd, k) => ({ name:rd.name.trim() || 'Round ' + (k + 1), refs:rd.refs.map((r, i) => ({ id:r.id, name:r.name.trim() || 'Reference ' + (i + 1), audio:r.audio ? Object.assign({}, r.audio) : null })) }));
-        sess = { code:newCode(), title:cfg.title.trim() || 'Brand Fit: rate the references', instr:cfg.instr.trim(), rounds, cur:0, votes:{}, open:true };
-        view = 0; saveSess(); renderLive(); startPeer(0);
+        const go = () => {
+          proj.sess = { code:newCode(), title:cfg.title.trim() || 'Brand Fit: rate the references', instr:cfg.instr.trim(), rounds, cur:0, votes:{}, open:true };
+          if (live !== proj) stopPeer();
+          live = proj; sess = proj.sess; store.live = proj.id; view = 0; saveStore(); renderLive(); startPeer(0);
+        };
+        if (live && live !== proj && live.sess && live.sess.open && !startBtn._armed) {
+          startBtn._armed = true; startBtn.textContent = 'Voting is open in "' + live.name + '". Click again to stop it and start this'; startBtn.classList.add('armed');
+          setTimeout(() => { startBtn._armed = false; startBtn.classList.remove('armed'); gate(); }, 4000); return;
+        }
+        startBtn._armed = false; go();
       } }, 'Start voting'))
     ));
     gate();
@@ -2833,7 +2916,7 @@ function startHost(){
     const proto = location.protocol === 'http:' || location.protocol === 'https:';
     const qrBox = h('div', { class:'qrbox' }); qrBox.innerHTML = qrSvg(url);
     const nR = sess.rounds.length, withAudio = sess.rounds.reduce((a, rd) => a + rd.refs.filter(r => r.audio && !r.audio.url).length, 0);
-    $app.append(h('div', { class:'wrap' },
+    $app.append(h('div', { class:'wrap' }, topbar(),
       nR > 1 && h('div', { class:'roundtag', text:'Round ' + (sess.cur + 1) + ' of ' + nR + ' · ' + rname(sess.cur) }),
       h('h1', { text:sess.title }),
       h('p', { class:'sub', text:'Scan once to join. Phones follow the rounds automatically. The result stays hidden until you close voting.' + (withAudio ? ' Keep this tab open: some tracks play from here.' : ' Keep this tab open to collect the votes.') }),
@@ -2849,7 +2932,7 @@ function startHost(){
           h('div', { class:'btns', style:'margin:12px 0 26px' }, h('button', { onclick:() => copy(url, 'Link copied') }, 'Copy link')),
           h('div', { class:'btns' },
             h('button', { class:'primary', onclick:() => { sess.open = false; saveSess(); broadcast(); view = sess.cur; render(); } }, 'Close voting & show the web'),
-            armedBtn('New session', 'Click again to discard all votes', () => { stopPeer(); sess = null; lsDel(SESS); render(); }))
+            armedBtn('New session', 'Click again to discard all votes', endSession))
         ))
     ));
     updateLive();
@@ -2867,7 +2950,7 @@ function startHost(){
     if (sess.cur > 0 || !sess.open) t.push(h('button', { class:'tab' + (view === -1 ? ' on' : ''), disabled:sess.cur < 1, onclick:() => { view = -1; render(); } }, 'All rounds'));
     return h('div', { class:'tabs' }, t);
   };
-  const newSessBtn = () => armedBtn('New session', 'Click again to start over', () => { stopPeer(); sess = null; lsDel(SESS); render(); });
+  const newSessBtn = () => armedBtn('New session', 'Click again to start over', endSession);
   function startRound(k){ sess.cur = k; sess.open = true; view = k; saveSess(); broadcast(); render(); }
 
   function renderOverview(){
@@ -2879,7 +2962,7 @@ function startHost(){
       cards.push(h('div', { class:'card' }, h('h3', { text:rname(k) + ' · ' + n + ' voter' + (n === 1 ? '' : 's') }), chart,
         h('div', { class:'btns', style:'margin-top:12px' }, h('button', { onclick:() => copy(webSvg(nm, st, rname(k)), 'SVG copied') }, 'Copy SVG'))));
     }
-    $app.append(h('div', { class:'wrap' },
+    $app.append(h('div', { class:'wrap' }, topbar(),
       h('h1', { text:sess.title }), h('p', { class:'sub', text:'All rounds · average Brand Fit (1–5) per reference, unrated counts as 0' }), tabBar(),
       h('div', { class:'ovgrid' }, cards),
       h('div', { class:'btns', style:'margin-top:24px' },
@@ -2903,7 +2986,7 @@ function startHost(){
       h('h3', {}, h('div', { text:name }), h('span', { text: st[i].n ? st[i].avg.toFixed(1) + ' / 5' : '' })),
       st[i].cm.length ? st[i].cm.map(c => h('div', { class:'cm' }, h('b', { class:c.r ? '' : 'none', text:c.r || '–' }), h('div', { text:c.c }))) : h('div', { class:'none-txt', text:'No comments' })));
     const isCur = k === sess.cur, hasNext = sess.cur < nR - 1;
-    $app.append(h('div', { class:'wrap' },
+    $app.append(h('div', { class:'wrap' }, topbar(),
       nR > 1 && h('div', { class:'roundtag', text:'Round ' + (k + 1) + ' of ' + nR + ' · ' + rname(k) }),
       h('h1', { text:sess.title }),
       h('p', { class:'sub', text:n + ' voter' + (n === 1 ? '' : 's') + ' · ' + nComments + ' comment' + (nComments === 1 ? '' : 's') + ' · each point is the average Brand Fit (1–5) across all voters, unrated counts as 0' }),
@@ -2923,8 +3006,9 @@ function startHost(){
     ));
   }
 
-  if (sess) startPeer(0);   // resume after a refresh with the same code
-  render();
+  // after a refresh, go straight back to the session that was connected to phones
+  const lp = store.live && store.projects.find(p => p.id === store.live && p.sess);
+  if (lp) openProject(lp); else render();
 }
 
 // =====================================================================
