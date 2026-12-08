@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Reference Feedback</title>
+<meta http-equiv="Cache-Control" content="no-cache"><title>Reference Feedback</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@300;400;600&display=swap" rel="stylesheet">
@@ -2476,6 +2476,7 @@ const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 function newCode(){ const a = new Uint8Array(5); crypto.getRandomValues(a); return Array.from(a, b => CODE_CHARS[b % CODE_CHARS.length]).join(''); }
 
 // ---------- the web (same look as the Spiderweb Plotter) ----------
+const BUILD = 'v7 · phone results';
 const W = 1200, H = 760, CX = 600, CY = 380, R = 250, GAP = 30, RINGS = 5, MAXC = 280, ACCENT = '#FFE600', BG = '#1b1b1b';
 // average rating 0..5 -> radius fraction. Rating 1 sits on the first ring, 5 on the outer ring, unrated in the centre.
 function radOf(v){ v = Math.max(0, Math.min(RINGS, v)); return v < 1 ? 0.2 * v : 0.2 + 0.8 * (v - 1) / (RINGS - 1); }
@@ -2923,7 +2924,7 @@ function startHost(){
     $app.append(h('div', { class:'wrap' }, topbar(),
       nR > 1 && h('div', { class:'roundtag', text:'Round ' + (sess.cur + 1) + ' of ' + nR + ' · ' + rname(sess.cur) }),
       h('h1', { text:sess.title }),
-      h('p', { class:'sub', text:'Scan once to join. Phones follow the rounds automatically. The result stays hidden until you close voting.' + (withAudio ? ' Keep this tab open: some tracks play from here.' : ' Keep this tab open to collect the votes.') }),
+      h('p', { class:'sub', text:'Scan once to join. Phones follow the rounds automatically. The result stays hidden until you close voting. (Version ' + BUILD + ')' + (withAudio ? ' Keep this tab open: some tracks play from here.' : ' Keep this tab open to collect the votes.') }),
       !proto && h('div', { class:'notice', text:'This page is open as a local file, so phones cannot reach it. Open it from its web address instead.' }),
       h('div', { class:'live' },
         qrBox,
@@ -3119,7 +3120,7 @@ function startVoter(code){
       state.nRounds > 1 && h('div', { class:'roundtag', text:'Round ' + (state.round + 1) + ' of ' + state.nRounds + ' · ' + state.roundName }),
       h('h1', { text:state.title }), subEl,
       hasAudio && h('button', { class:'loadall', onclick:() => { queue = state.audio.map((m, i) => m && !m.url ? i : -1).filter(i => i >= 0 && (!audio[i] || audio[i].st === 'idle')); pump(); } }, 'Load all tracks'),
-      cards, barEl));
+      cards, h('p', { class:'sub', style:'text-align:center;font-size:12px;opacity:.5', text:'Version ' + BUILD }), barEl));
     state.refs.forEach((_, i) => { paintStars(i); paintPlayer(i); });
     applyOpen(); updateBar(); window.scrollTo(0, sy);
   }
