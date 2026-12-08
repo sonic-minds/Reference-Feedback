@@ -1,6 +1,6 @@
 # Reference Feedback
 
-Live client voting for music references. Clients scan a QR code, listen to each reference on their phone, rate its **Brand Fit** (1–5) and leave feedback on it. The host screen then shows a spiderweb of the average Brand Fit plus every comment.
+Live client voting for music references. Clients scan a QR code, listen to each reference on their phone, rate its **Brand Fit** (1–5) and leave feedback on it. The host screen then shows a spiderweb of the average Brand Fit plus every comment. The average is taken over every voter in the round, and a reference left unrated counts as 0.
 
 ## Use
 

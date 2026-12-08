@@ -2490,7 +2490,7 @@ function buildWeb(refs, stats, label){
     const lx = CX + (R + GAP) * c, ly = CY + (R + GAP) * s + s * 10;
     const anchor = c > 0.3 ? 'start' : c < -0.3 ? 'end' : 'middle';
     const ny = ly + (s < -0.5 ? -16 : s > 0.5 ? 0 : -11), sy = ny + fs + 4;
-    const st = stats[i], label = st.n ? st.avg.toFixed(1) + ' · ' + st.n + (st.n === 1 ? ' rating' : ' ratings') : 'no ratings';
+    const st = stats[i], label = st.n ? st.avg.toFixed(1) : '–';
     g += `<text x="${lx.toFixed(1)}" y="${ny.toFixed(1)}" fill="#fff" font-family="Overpass, 'Helvetica Neue', Arial, sans-serif" font-weight="300" font-size="${fs}" text-anchor="${anchor}" dominant-baseline="central">${esc(trunc(name, maxc))}</text>`;
     g += `<text x="${lx.toFixed(1)}" y="${sy.toFixed(1)}" fill="${ACCENT}" font-family="Overpass, 'Helvetica Neue', Arial, sans-serif" font-weight="600" font-size="${Math.round(fs * 0.72)}" text-anchor="${anchor}" dominant-baseline="central">${esc(label)}</text>`;
   });
@@ -2600,11 +2600,12 @@ function startHost(){
   const openConns = () => [...conns].filter(c => c.open).length;
   const votesOf = k => Object.values(sess.votes).map(v => Array.isArray(v) ? v[k] : null).filter(Boolean);
   const voters = k => votesOf(k).length;
-  const stats = k => sess.rounds[k].refs.map((_, i) => {
-    let sum = 0, n = 0; const cm = [];
-    votesOf(k).forEach(it => { const x = it[i]; if (!x) return; if (x.r > 0) { sum += x.r; n++; } if (x.c) cm.push({ r:x.r, c:x.c }); });
-    return { avg: n ? sum / n : 0, n, cm };
-  });
+  // average Brand Fit over every voter in the round; a reference a voter left unrated counts as 0
+  const stats = k => { const vs = votesOf(k), nV = vs.length; return sess.rounds[k].refs.map((_, i) => {
+    let sum = 0; const cm = [];
+    vs.forEach(it => { const x = it[i]; if (!x) return; sum += x.r; if (x.c) cm.push({ r:x.r, c:x.c }); });
+    return { avg: nV ? sum / nV : 0, n:nV, cm };
+  }); };
 
   function updateLive(){
     const s = $('st'), d = $('dot'); if (s && d) {
@@ -2855,9 +2856,9 @@ function startHost(){
   }
 
   const resultText = k => {
-    const st = stats(k), nm = names(k), n = voters(k), order = nm.map((_, i) => i).sort((a, b) => st[b].avg - st[a].avg || st[b].n - st[a].n || a - b);
-    return sess.title + ' · ' + rname(k) + '\nBrand Fit, average rating 1–5 · ' + n + ' voter' + (n === 1 ? '' : 's') + '\n\n' + order.map(i =>
-      `${nm[i]}: ${st[i].n ? st[i].avg.toFixed(1) : '–'} Brand Fit (${st[i].n} rating${st[i].n === 1 ? '' : 's'})` +
+    const st = stats(k), nm = names(k), n = voters(k), order = nm.map((_, i) => i).sort((a, b) => st[b].avg - st[a].avg || a - b);
+    return sess.title + ' · ' + rname(k) + '\nBrand Fit, average 1–5 across ' + n + ' voter' + (n === 1 ? '' : 's') + ', unrated counts as 0\n\n' + order.map(i =>
+      `${nm[i]}: ${st[i].n ? st[i].avg.toFixed(1) : '–'} Brand Fit` +
       st[i].cm.map(c => `\n  - ${c.r ? '[' + c.r + '/5] ' : ''}${c.c.replace(/\s*\n\s*/g, ' ')}`).join('')).join('\n\n');
   };
   const tabBar = () => {
@@ -2879,7 +2880,7 @@ function startHost(){
         h('div', { class:'btns', style:'margin-top:12px' }, h('button', { onclick:() => copy(webSvg(nm, st, rname(k)), 'SVG copied') }, 'Copy SVG'))));
     }
     $app.append(h('div', { class:'wrap' },
-      h('h1', { text:sess.title }), h('p', { class:'sub', text:'All rounds · average Brand Fit rating (1–5) per reference' }), tabBar(),
+      h('h1', { text:sess.title }), h('p', { class:'sub', text:'All rounds · average Brand Fit (1–5) per reference, unrated counts as 0' }), tabBar(),
       h('div', { class:'ovgrid' }, cards),
       h('div', { class:'btns', style:'margin-top:24px' },
         h('button', { onclick:() => { let t = ''; for (let k = 0; k <= sess.cur; k++) t += (t ? '\n\n----------\n\n' : '') + resultText(k); copy(t, 'All rounds copied'); } }, 'Copy all results + feedback'),
@@ -2892,13 +2893,12 @@ function startHost(){
     clear();
     const k = view, st = stats(k), n = voters(k), nm = names(k), nR = sess.rounds.length;
     const nComments = st.reduce((a, s) => a + s.cm.length, 0);
-    const order = nm.map((_, i) => i).sort((a, b) => st[b].avg - st[a].avg || st[b].n - st[a].n || a - b);
+    const order = nm.map((_, i) => i).sort((a, b) => st[b].avg - st[a].avg || a - b);
     const top = st[order[0]].n ? st[order[0]].avg : -1;
     const chart = h('div', { class:'chart-wrap' }); chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${buildWeb(nm, st, nR > 1 ? rname(k) : '')}</svg>`;
     const rows = order.map(i => h('tr', { class: st[i].n && st[i].avg === top ? 'top' : '' },
       h('td', { class:'name', text:nm[i] }),
-      h('td', { class:'num', text:st[i].n ? st[i].avg.toFixed(1) : '–' }),
-      h('td', { class:'num', text:st[i].n + (st[i].n === 1 ? ' rating' : ' ratings') })));
+      h('td', { class:'num', text:st[i].n ? st[i].avg.toFixed(1) : '–' })));
     const feedback = nm.map((name, i) => h('div', { class:'card fbcard' },
       h('h3', {}, h('div', { text:name }), h('span', { text: st[i].n ? st[i].avg.toFixed(1) + ' / 5' : '' })),
       st[i].cm.length ? st[i].cm.map(c => h('div', { class:'cm' }, h('b', { class:c.r ? '' : 'none', text:c.r || '–' }), h('div', { text:c.c }))) : h('div', { class:'none-txt', text:'No comments' })));
@@ -2906,7 +2906,7 @@ function startHost(){
     $app.append(h('div', { class:'wrap' },
       nR > 1 && h('div', { class:'roundtag', text:'Round ' + (k + 1) + ' of ' + nR + ' · ' + rname(k) }),
       h('h1', { text:sess.title }),
-      h('p', { class:'sub', text:n + ' voter' + (n === 1 ? '' : 's') + ' · ' + nComments + ' comment' + (nComments === 1 ? '' : 's') + ' · each point is the average Brand Fit rating (1–5) of that reference' }),
+      h('p', { class:'sub', text:n + ' voter' + (n === 1 ? '' : 's') + ' · ' + nComments + ' comment' + (nComments === 1 ? '' : 's') + ' · each point is the average Brand Fit (1–5) across all voters, unrated counts as 0' }),
       tabBar(),
       h('div', { class:'results' }, chart,
         h('div', {},
