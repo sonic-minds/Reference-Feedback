@@ -74,6 +74,10 @@
   .scale { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); margin-bottom:10px; }
   textarea.fb { width:100%; min-height:64px; font:inherit; font-size:16px; color:var(--text); background:#141414; border:1px solid var(--line); border-radius:10px; padding:10px 12px; resize:vertical; }
   textarea.fb:focus { outline:none; border-color:var(--accent); }
+  .resbox{background:#1f1f1f;border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:14px}
+  .resweb svg{width:100%;height:auto;border-radius:10px;display:block;margin:8px 0 12px}
+  .resrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+  .resrow .rn{flex:1}.resrow .ra{color:var(--accent);font-weight:700}.resrow .ry{color:var(--dim);font-size:13px;min-width:48px;text-align:right}
   .ref { background:#1f1f1f; border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px; }
   .refhead { display:flex; align-items:center; gap:12px; font-size:19px; }
   .refhead .badge { flex:none; width:34px; height:34px; border-radius:50%; background:var(--accent); color:#1a1a1a; display:flex; align-items:center; justify-content:center; font-weight:600; font-size:15px; }
@@ -2608,7 +2612,7 @@ function startHost(){
     return any ? out : null;
   };
   const stateMsg = () => { const rd = sess.rounds[sess.cur]; return { t:'state', title:sess.title, instr:sess.instr, round:sess.cur, nRounds:sess.rounds.length, roundName:rd.name,
-    refs:rd.refs.map(r => r.name), audio:rd.refs.map(r => r.audio ? { size:r.audio.size, type:r.audio.type, url:r.audio.url || '' } : null), open:sess.open }; };
+    refs:rd.refs.map(r => r.name), audio:rd.refs.map(r => r.audio ? { size:r.audio.size, type:r.audio.type, url:r.audio.url || '' } : null), open:sess.open, res: sess.open ? null : stats(sess.cur).map(x => x.avg) }; };
   const broadcast = () => conns.forEach(c => { if (c.open) { try { c.send(stateMsg()); } catch(e){} } });
   const openConns = () => [...conns].filter(c => c.open).length;
   const votesOf = k => Object.values(sess.votes).map(v => Array.isArray(v) ? v[k] : null).filter(Boolean);
@@ -3020,7 +3024,7 @@ function startVoter(code){
   const drafts = (() => { const d = lsGet(PKEY); return d && typeof d === 'object' && !Array.isArray(d) && !('r' in d) ? d : {}; })();
   let state = null, curRound = null, rat = [], com = [];
   let sent = null, conn = null, peer = null, link = 'Connecting…', msg = '', msgOk = false, timer = null;
-  let sig = '', els = [], subEl = null, barEl = null, barBtn = null, barMsg = null, queue = [];
+  let sig = '', resEl = null, els = [], subEl = null, barEl = null, barBtn = null, barMsg = null, queue = [];
   const audio = {};      // i -> { st:'idle'|'loading'|'ready'|'none', wanted, got, size, n, cnt, parts, type, url, el, barEl, txtEl }
   const saveDraft = () => { if (curRound === null) return; drafts[curRound] = { r:rat, c:com }; lsSet(PKEY, drafts); };
   const items = () => state.refs.map((_, i) => ({ r:rat[i] || 0, c:(com[i] || '').trim().slice(0, MAXC) }));
@@ -3089,7 +3093,7 @@ function startVoter(code){
     e.mid.textContent = r ? r + ' of 5' : 'not rated';
   }
   function build(){
-    const sy = window.scrollY; clear(); els = [];
+    const sy = window.scrollY; clear(); els = []; resEl = null;
     const hasAudio = state.audio && state.audio.some(m => m && !m.url);
     const cards = state.refs.map((name, i) => {
       const meta = state.audio && state.audio[i];
@@ -3124,6 +3128,15 @@ function startVoter(code){
     subEl.textContent = open ? (state.instr || 'Rate the Brand Fit of each reference and leave a comment.') : (state.round < state.nRounds - 1 ? 'This round is closed. The next one starts shortly, keep this page open.' : 'Voting is closed. Thank you!');
     els.forEach(e => { e.stars.forEach(b => { b.disabled = !open; }); e.fb.disabled = !open; });
     barEl.style.display = open ? '' : 'none';
+    const hadRes = !!resEl; if (resEl) { resEl.remove(); resEl = null; }
+    if (!open && Array.isArray(state.res) && state.res.length === state.refs.length) {
+      const st = state.res.map(a => ({ avg:+a || 0, n:1, cm:[] }));
+      const rows = state.refs.map((nm, i) => h('div', { class:'resrow' }, h('span', { class:'badge', text:i + 1 }), h('span', { class:'rn', text:nm }), h('span', { class:'ra', text:st[i].avg.toFixed(1) }), h('span', { class:'ry', text:rat[i] ? 'You: ' + rat[i] : '' })));
+      const box = h('div', { class:'resbox' }, h('div', { class:'lbl', text:'Group result · average Brand Fit' }));
+      const svg = h('div', { class:'resweb' }); svg.innerHTML = webSvg(state.refs, st, state.roundName);
+      box.append(svg, ...rows);
+      resEl = box; subEl.after(box); if (!hadRes) window.scrollTo(0, 0);
+    }
   }
   function updateBar(){
     if (!barBtn || !state) return;
@@ -3146,7 +3159,7 @@ function startVoter(code){
         curRound = d.round; queue = []; sent = null; msg = ''; msgOk = false; sig = '';
         const dr = drafts[curRound] || {}; rat = Array.isArray(dr.r) ? dr.r : []; com = Array.isArray(dr.c) ? dr.c : [];
       }
-      const s2 = JSON.stringify([d.title, d.instr, d.round, d.nRounds, d.roundName, d.refs, d.audio]);
+      const s2 = JSON.stringify([d.title, d.instr, d.round, d.nRounds, d.roundName, d.refs, d.audio, d.res]);
       state = d;
       if (!els.length || s2 !== sig) { sig = s2; build(); } else applyOpen();
     } else if (d.t === 'ack' && Array.isArray(d.items) && d.round === curRound) {
