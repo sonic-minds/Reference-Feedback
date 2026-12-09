@@ -2499,7 +2499,7 @@ const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 function newCode(){ const a = new Uint8Array(5); crypto.getRandomValues(a); return Array.from(a, b => CODE_CHARS[b % CODE_CHARS.length]).join(''); }
 
 // ---------- the web (same look as the Spiderweb Plotter) ----------
-const BUILD = 'v12 · desktop layout';
+const BUILD = 'v13 · synced projects';
 const W = 1200, H = 760, CX = 600, CY = 380, R = 250, GAP = 30, RINGS = 5, MAXC = 280, ACCENT = '#FFE600', BG = '#1b1b1b';
 // average rating 0..5 -> radius fraction. Rating 1 sits on the first ring, 5 on the outer ring, unrated in the centre.
 function radOf(v){ v = Math.max(0, Math.min(RINGS, v)); return v < 1 ? 0.2 * v : 0.2 + 0.8 * (v - 1) / (RINGS - 1); }
@@ -2614,7 +2614,82 @@ function startHost(){
   }
   store.projects = store.projects.filter(p => p && typeof p.id === 'string' && okCfg(p.cfg));
   store.projects.forEach(p => { if (!okSess(p.sess)) p.sess = null; if (typeof p.name !== 'string' || !p.name.trim()) p.name = 'Untitled project'; });
-  const saveStore = () => lsSet(STORE, store);
+  // ---------- project setups synced to the GitHub repo (data/projects.json): same list on every browser. Votes and sessions stay local. ----------
+  const SYNC_PATH = 'data/projects.json', TOMB = 'smref-tomb-v1';
+  let tomb = lsGet(TOMB) || {};                       // id -> time it was deleted here
+  let syncSha = null, syncTimer = null, syncBusy = false, syncMsg = 'Not synced yet', syncOk = false, syncAt = 0, syncDirty = false;
+  const setupOf = p => JSON.stringify({ name:p.name, cfg:p.cfg });
+  const sigs = {};
+  store.projects.forEach(p => { sigs[p.id] = setupOf(p); if (typeof p.su !== 'number') p.su = p.updated || p.created || 0; });
+  const cleanCfg = c => { const x = JSON.parse(JSON.stringify(c)); x.rounds.forEach(rd => rd.refs.forEach(r => { if (r.audio && !r.audio.url) r.audio = null; })); return x; };
+  const remoteBody = () => JSON.stringify({ v:1, saved:new Date().toISOString(), projects:[
+    ...store.projects.map(p => ({ id:p.id, name:p.name, created:p.created, su:p.su, cfg:cleanCfg(p.cfg) })),
+    ...Object.keys(tomb).filter(id => !store.projects.some(p => p.id === id)).map(id => ({ id, deleted:true, su:tomb[id] })) ] }, null, 1);
+  const utf8b64 = str => { const b = new TextEncoder().encode(str); let bin = ''; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(bin); };
+  const b64utf8 = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, '')), c => c.charCodeAt(0)));
+  function syncTouch(){   // called on every save: note which setups changed, then push soon
+    let changed = false;
+    store.projects.forEach(p => { const sg = setupOf(p); if (sigs[p.id] !== sg) { sigs[p.id] = sg; p.su = Date.now(); changed = true; } });
+    if (changed) { try { lsSet(STORE, store); } catch(e){} syncDirty = true; schedulePush(); }
+  }
+  function schedulePush(){ if (ghGet().token) setSync(syncOk, 'Saving to GitHub…'); clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 3000); }
+  function setSync(ok, msg){ syncOk = ok; syncMsg = msg; const el = document.getElementById('syncline'); if (el) el.textContent = msg; }
+  async function readRemote(gh){
+    const url = GHAPI + '/repos/' + encodeURIComponent(gh.owner) + '/' + encodeURIComponent(gh.repo) + '/contents/' + SYNC_PATH + '?c=' + Date.now();
+    const r = await fetch(url, { headers: gh.token ? ghH(gh) : { Accept:'application/vnd.github+json' }, cache:'no-store' });
+    if (r.status === 404) { syncSha = null; return { projects:[] }; }
+    if (!r.ok) { const b = await r.json().catch(() => ({})); throw new Error('GitHub says ' + r.status + ': ' + (b.message || 'no message')); }
+    const j = await r.json(); syncSha = j.sha;
+    const d = JSON.parse(b64utf8(j.content || ''));
+    return d && Array.isArray(d.projects) ? d : { projects:[] };
+  }
+  function mergeRemote(d){   // returns true when the local list changed
+    let changed = false;
+    for (const rp of d.projects) {
+      if (!rp || typeof rp.id !== 'string') continue;
+      const lp = store.projects.find(p => p.id === rp.id), rsu = +rp.su || 0;
+      if (rp.deleted) {
+        if (lp && rsu >= (lp.su || 0) && !(live === lp) && !(proj === lp)) { store.projects = store.projects.filter(x => x !== lp); delete sigs[rp.id]; changed = true; }
+        if (!lp || !store.projects.includes(lp)) tomb[rp.id] = Math.max(tomb[rp.id] || 0, rsu);
+        continue;
+      }
+      if (!okCfg(rp.cfg) || typeof rp.name !== 'string') continue;
+      if (tomb[rp.id] && tomb[rp.id] >= rsu) continue;                  // we deleted it after this version
+      if (!lp) { store.projects.push({ id:rp.id, name:rp.name, created:rp.created || Date.now(), updated:rsu || Date.now(), su:rsu, cfg:rp.cfg, sess:null }); sigs[rp.id] = setupOf(store.projects[store.projects.length - 1]); changed = true; continue; }
+      if (rsu > (lp.su || 0) && proj !== lp && live !== lp) {
+        // keep tracks that only exist in this browser
+        const keep = {}; lp.cfg.rounds.forEach(rd => rd.refs.forEach(r => { if (r.audio && !r.audio.url) keep[r.id] = r.audio; }));
+        rp.cfg.rounds.forEach(rd => rd.refs.forEach(r => { if (!r.audio && keep[r.id]) r.audio = keep[r.id]; }));
+        lp.name = rp.name; lp.cfg = rp.cfg; lp.su = rsu; sigs[lp.id] = setupOf(lp); changed = true;
+      }
+    }
+    lsSet(TOMB, tomb);
+    return changed;
+  }
+  async function syncNow(){
+    if (syncBusy) { syncDirty = true; schedulePush(); return; }
+    const gh = ghGet(); syncBusy = true; setSync(syncOk, 'Syncing…');
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const d = await readRemote(gh);
+        const ch = mergeRemote(d); if (ch) { lsSet(STORE, store); }
+        if (!gh.token) { setSync(true, 'Read-only: add a token (Set up a project, GitHub section) to save projects to GitHub.'); syncAt = Date.now(); if (ch && mode === 'list') render(); return; }
+        const body = remoteBody();
+        const same = JSON.stringify(d.projects.map(x => [x.id, x.name, x.deleted, x.su]).sort()) === JSON.stringify(JSON.parse(body).projects.map(x => [x.id, x.name, x.deleted, x.su]).sort());
+        if (same) { setSync(true, 'Projects saved to GitHub ✓'); syncAt = Date.now(); syncDirty = false; if (ch && mode === 'list') render(); return; }
+        const r = await fetch(GHAPI + '/repos/' + encodeURIComponent(gh.owner) + '/' + encodeURIComponent(gh.repo) + '/contents/' + SYNC_PATH, {
+          method:'PUT', headers:Object.assign({ 'Content-Type':'application/json' }, ghH(gh)),
+          body: JSON.stringify(Object.assign({ message:'Update project setups', content:utf8b64(body) }, syncSha ? { sha:syncSha } : {})) });
+        if (r.ok) { const j = await r.json().catch(() => ({})); if (j.content && j.content.sha) syncSha = j.content.sha; setSync(true, 'Projects saved to GitHub ✓'); syncAt = Date.now(); syncDirty = false; if (ch && mode === 'list') render(); return; }
+        if (r.status === 409 || r.status === 422) continue;           // someone else saved first: read, merge, try again
+        const b = await r.json().catch(() => ({}));
+        throw new Error('GitHub refused the save (' + r.status + ': ' + (b.message || 'no message') + ').');
+      }
+      throw new Error('Could not save after several tries.');
+    } catch(e) { setSync(false, 'Not synced: ' + (e && e.message || e)); }
+    finally { syncBusy = false; }
+  }
+  const saveStore = () => { lsSet(STORE, store); syncTouch(); };
   let proj = null, cfg = null;      // the project on screen and its setup
   let live = null, sess = null;     // the project connected to phones and its session
   let mode = 'list';
@@ -2749,12 +2824,12 @@ function startHost(){
       const old = r.id; r.id = randHex(5);
       if (r.audio && !r.audio.url) { const bl = await fGet(old); if (bl) await fPut(r.id, bl); else r.audio = null; }
     }
-    store.projects.push({ id:randHex(5), name:p.name + ' (copy)', created:Date.now(), updated:Date.now(), cfg:c, sess:null }); saveStore(); render();
+    store.projects.push({ id:randHex(5), name:p.name + ' (copy)', created:Date.now(), updated:Date.now(), su:Date.now(), cfg:c, sess:null }); saveStore(); render();
   }
   function deleteProject(p){
     if (live === p) { stopPeer(); live = null; sess = null; store.live = null; }
     const ids = new Set(); p.cfg.rounds.forEach(rd => rd.refs.forEach(r => ids.add(r.id))); if (p.sess) p.sess.rounds.forEach(rd => rd.refs.forEach(r => ids.add(r.id)));
-    ids.forEach(id => fDel(id)); store.projects = store.projects.filter(x => x !== p); saveStore(); render();
+    ids.forEach(id => fDel(id)); store.projects = store.projects.filter(x => x !== p); tomb[p.id] = Date.now(); lsSet(TOMB, tomb); syncDirty = true; saveStore(); schedulePush(); render();
   }
   const topbar = () => h('div', { class:'topbar' }, h('button', { class:'back', onclick:goList }, '← All projects'), h('span', { class:'pname', text:proj.name }));
   function projStatus(p){
@@ -2766,7 +2841,7 @@ function startHost(){
   function renderList(){
     clear();
     const nm = h('input', { type:'text', placeholder:'New project name, for example a client', maxlength:'60', 'aria-label':'New project name' });
-    const create = () => { const p = { id:randHex(5), name:nm.value.trim() || 'Untitled project', created:Date.now(), updated:Date.now(), cfg:defaultCfg(), sess:null }; store.projects.push(p); saveStore(); openProject(p); };
+    const create = () => { const p = { id:randHex(5), name:nm.value.trim() || 'Untitled project', created:Date.now(), updated:Date.now(), su:Date.now(), cfg:defaultCfg(), sess:null }; store.projects.push(p); saveStore(); openProject(p); };
     nm.addEventListener('keydown', e => { if (e.key === 'Enter') create(); });
     const cards = store.projects.slice().sort((a, b) => (live === b) - (live === a) || (b.updated || 0) - (a.updated || 0)).map(p => {
       const name = h('input', { type:'text', value:p.name, maxlength:'60', 'aria-label':'Project name', class:'pn' });
@@ -2782,6 +2857,7 @@ function startHost(){
       h('h1', { text:'Reference Feedback' }),
       h('p', { class:'sub', text:'One project per client or workshop. Each keeps its own rounds, references, audio and results.' }),
       h('div', { class:'row', style:'margin:18px 0 6px' }, nm, h('button', { class:'primary', onclick:create }, '+ New project')),
+      h('p', { class:'sub', id:'syncline', style:'font-size:13px;margin:0 0 14px', text:syncMsg }),
       cards.length ? h('div', { class:'pgrid' }, cards) : h('p', { class:'sub', text:'No projects yet. Create the first one above.' })));
   }
 
@@ -3037,6 +3113,8 @@ function startHost(){
   // after a refresh, go straight back to the session that was connected to phones
   const lp = store.live && store.projects.find(p => p.id === store.live && p.sess);
   if (lp) openProject(lp); else render();
+  syncNow();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !syncBusy && Date.now() - syncAt > 20000) syncNow(); });
 }
 
 // =====================================================================
