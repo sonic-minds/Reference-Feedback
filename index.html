@@ -135,6 +135,22 @@
 .pgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin-top:14px}
 .pcard input.pn{font-size:20px;font-weight:600;background:transparent;border:1px solid transparent;padding:4px 6px;margin-left:-6px;width:calc(100% + 6px)}.pcard input.pn:hover,.pcard input.pn:focus{border-color:var(--line)}
 .pcard.islive{border-color:var(--accent)}
+
+  /* ---------- results playback ---------- */
+  .pbtn { flex:none; width:32px; height:32px; padding:0; border-radius:50%; border:1px solid #555; background:#262626; color:var(--accent); font-size:12px; line-height:1; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+  .pbtn:hover { border-color:var(--accent); }
+  .ptitle { display:flex; align-items:center; gap:10px; min-width:0; }
+  .playing.card, .playing.resbox { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+  tr.playing td, .resrow.playing { background:#2b2810; }
+  .pbtn.on { background:var(--accent); color:#1a1a1a; border-color:var(--accent); }
+  .rpbar { position:fixed; left:0; right:0; bottom:0; z-index:50; display:flex; align-items:center; gap:10px; padding:10px 16px calc(10px + env(safe-area-inset-bottom)); background:#1c1c1cf2; border-top:1px solid var(--accent); backdrop-filter:blur(8px); }
+  .rpbar .rpb { flex:none; width:38px; height:38px; padding:0; border-radius:50%; border:1px solid #555; background:#262626; color:var(--text); font-size:15px; cursor:pointer; }
+  .rpbar .rpb.main { background:var(--accent); color:#1a1a1a; border-color:var(--accent); }
+  .rpbar .rpt { flex:1; min-width:0; }
+  .rpbar .rpn { font-size:14px; margin-bottom:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .rpbar .rpr { width:100%; accent-color:var(--accent); }
+  .rpbar .rpm { flex:none; font-size:13px; color:var(--dim); min-width:84px; text-align:right; font-variant-numeric:tabular-nums; }
+  body.rp-on { padding-bottom:84px; }
 </style>
 </head>
 <body>
@@ -2473,6 +2489,67 @@ function h(tag, props, ...kids){
 const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const $ = id => document.getElementById(id);
 function clear(){ $app.textContent = ''; }
+
+// ---------- results playback (host + phones): play a reference while its web point, ranking and comments are on screen ----------
+const RP = { a:null, key:'', items:[], order:[], cur:-1, bar:null, urls:{}, drag:false, note:'' };
+const rpFmt = t => isFinite(t) && t > 0 ? Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0') : '0:00';
+function rpBind(key, items, order){ if (RP.key !== key) rpStop(); RP.key = key; RP.items = items; RP.order = order.filter(i => items[i]); }
+function rpStop(){
+  if (RP.a) { RP.a.pause(); RP.a.removeAttribute('src'); RP.a.load(); }
+  RP.cur = -1; RP.note = '';
+  if (RP.bar) { RP.bar.remove(); RP.bar = null; document.body.classList.remove('rp-on'); }
+  rpPaint();
+}
+function rpBtn(i){
+  if (!RP.items[i]) return null;
+  const on = RP.cur === i && RP.a && !RP.a.paused;
+  return h('button', { class:'pbtn' + (on ? ' on' : ''), 'data-play':i, 'aria-label':'Play ' + RP.items[i].name, title:'Play this reference', onclick:e => { e.stopPropagation(); RP.autoNext = false; rpToggle(i); } }, on ? '❚❚' : '▶');
+}
+function rpToggle(i){ if (RP.cur === i && RP.a && RP.a.getAttribute('src')) { if (RP.a.paused) RP.a.play().catch(() => {}); else RP.a.pause(); } else rpStart(i); }
+async function rpStart(i){
+  const it = RP.items[i]; if (!it) return;
+  if (!RP.a) {
+    const a = RP.a = new Audio(); a.preload = 'auto';
+    ['play', 'pause', 'timeupdate', 'loadedmetadata', 'durationchange'].forEach(ev => a.addEventListener(ev, rpPaint));
+    a.addEventListener('ended', () => { const n = RP.order[RP.order.indexOf(RP.cur) + 1]; if (RP.autoNext && n !== undefined) rpStart(n); else rpPaint(); });
+    a.addEventListener('error', () => { if (a.getAttribute('src')) { RP.note = 'Could not play this track'; rpPaint(); } });
+  }
+  RP.cur = i; RP.note = 'Loading…'; rpMakeBar(); rpPaint();
+  let url = null; try { url = await it.src(); } catch(e){}
+  if (RP.cur !== i) return;                               // another track was picked meanwhile
+  if (!url) { RP.note = it.miss || 'No audio for this reference'; RP.a.pause(); RP.a.removeAttribute('src'); rpPaint(); return; }
+  RP.note = ''; RP.a.src = url; RP.a.play().catch(() => {});
+  rpPaint();
+  const c = document.querySelector('[data-ref="' + i + '"].fbcard, .resfb [data-ref="' + i + '"]');   // bring its comments into view
+  if (c && c.scrollIntoView) { const r = c.getBoundingClientRect(); if (r.top < 60 || r.bottom > innerHeight - 100) c.scrollIntoView({ block:'center', behavior:'smooth' }); }
+}
+function rpStep(d){ const n = RP.order[RP.order.indexOf(RP.cur) + d]; if (n !== undefined) rpStart(n); }
+function rpPlayAll(){ RP.autoNext = true; if (RP.order.length) rpStart(RP.order[0]); }
+function rpMakeBar(){
+  if (RP.bar) return;
+  const rng = h('input', { type:'range', min:'0', max:'1000', value:'0', class:'rpr', 'aria-label':'Seek' });
+  rng.addEventListener('input', () => { RP.drag = true; if (RP.a && isFinite(RP.a.duration)) RP.a.currentTime = RP.a.duration * rng.value / 1000; });
+  rng.addEventListener('change', () => { RP.drag = false; });
+  RP.bar = h('div', { class:'rpbar' },
+    h('button', { class:'rpb', 'aria-label':'Previous', onclick:() => rpStep(-1) }, '⏮'),
+    h('button', { class:'rpb main', 'data-main':'1', 'aria-label':'Play or pause', onclick:() => { if (RP.cur >= 0) rpToggle(RP.cur); } }, '▶'),
+    h('button', { class:'rpb', 'aria-label':'Next', onclick:() => rpStep(1) }, '⏭'),
+    h('div', { class:'rpt' }, h('div', { class:'rpn' }), rng),
+    h('span', { class:'rpm' }),
+    h('button', { class:'rpb', 'aria-label':'Close player', onclick:() => { RP.autoNext = false; rpStop(); } }, '✕'));
+  RP.bar.rng = rng; document.body.append(RP.bar); document.body.classList.add('rp-on');
+}
+function rpPaint(){
+  const a = RP.a, playing = !!(a && !a.paused && RP.cur >= 0);
+  document.querySelectorAll('[data-play]').forEach(b => { const on = playing && +b.getAttribute('data-play') === RP.cur; b.textContent = on ? '❚❚' : '▶'; b.classList.toggle('on', on); });
+  document.querySelectorAll('[data-ref]').forEach(e => e.classList.toggle('playing', +e.getAttribute('data-ref') === RP.cur));
+  if (!RP.bar) return;
+  const it = RP.items[RP.cur], n = RP.bar;
+  n.querySelector('.rpn').textContent = (it ? (RP.cur + 1) + '. ' + it.name : '') + (RP.note ? ' · ' + RP.note : '');
+  n.querySelector('[data-main]').textContent = playing ? '❚❚' : '▶';
+  if (a && isFinite(a.duration) && a.duration > 0) { if (!RP.drag) n.rng.value = Math.round(1000 * a.currentTime / a.duration); n.querySelector('.rpm').textContent = rpFmt(a.currentTime) + ' / ' + rpFmt(a.duration); }
+  else { n.rng.value = 0; n.querySelector('.rpm').textContent = ''; }
+}
 let tt; function toast(m){ const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 1700); }
 async function copy(text, msg){
   try { await navigator.clipboard.writeText(text); toast(msg); }
@@ -2499,7 +2576,7 @@ const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
 function newCode(){ const a = new Uint8Array(5); crypto.getRandomValues(a); return Array.from(a, b => CODE_CHARS[b % CODE_CHARS.length]).join(''); }
 
 // ---------- the web (same look as the Spiderweb Plotter) ----------
-const BUILD = 'v13 · synced projects';
+const BUILD = 'v14 · results playback';
 const W = 1200, H = 760, CX = 600, CY = 380, R = 250, GAP = 30, RINGS = 5, MAXC = 280, ACCENT = '#FFE600', BG = '#1b1b1b';
 // average rating 0..5 -> radius fraction. Rating 1 sits on the first ring, 5 on the outer ring, unrated in the centre.
 function radOf(v){ v = Math.max(0, Math.min(RINGS, v)); return v < 1 ? 0.2 * v : 0.2 + 0.8 * (v - 1) / (RINGS - 1); }
@@ -2801,6 +2878,7 @@ function startHost(){
 
   // ----- projects -----
   function render(){
+    if (mode === 'list' || !proj || !proj.sess || sess.open) rpStop();
     if (mode === 'list' || !proj) return renderList();
     if (!proj.sess) return renderSetup();
     if (sess.open) renderLive(); else renderResults();
@@ -3058,6 +3136,7 @@ function startHost(){
   function startRound(k){ sess.cur = k; sess.open = true; view = k; saveSess(); broadcast(); render(); }
 
   function renderOverview(){
+    rpStop();
     clear();
     const cards = [];
     for (let k = 0; k <= sess.cur; k++) {
@@ -3083,11 +3162,15 @@ function startHost(){
     const order = nm.map((_, i) => i).sort((a, b) => st[b].avg - st[a].avg || a - b);
     const top = st[order[0]].n ? st[order[0]].avg : -1;
     const chart = h('div', { class:'chart-wrap' }); chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${buildWeb(nm, st, nR > 1 ? rname(k) : '')}</svg>`;
-    const rows = order.map(i => h('tr', { class: st[i].n && st[i].avg === top ? 'top' : '' },
+    RP.autoNext = false;
+    rpBind('h' + k, sess.rounds[k].refs.map(r => r.audio ? { name:r.name, miss:'Audio not found in this browser',
+      src: async () => { if (r.audio.url) return r.audio.url; if (!RP.urls[r.id]) { const bl = await fGet(r.id); if (bl) RP.urls[r.id] = URL.createObjectURL(bl); } return RP.urls[r.id] || null; } } : null), order);
+    const rows = order.map(i => h('tr', { class: st[i].n && st[i].avg === top ? 'top' : '', 'data-ref':i },
+      h('td', { style:'width:42px' }, rpBtn(i)),
       h('td', { class:'name', text:nm[i] }),
       h('td', { class:'num', text:st[i].n ? st[i].avg.toFixed(1) : '–' })));
-    const feedback = nm.map((name, i) => h('div', { class:'card fbcard' },
-      h('h3', {}, h('div', { text:name }), h('span', { text: st[i].n ? st[i].avg.toFixed(1) + ' / 5' : '' })),
+    const feedback = nm.map((name, i) => h('div', { class:'card fbcard', 'data-ref':i },
+      h('h3', {}, h('div', { class:'ptitle' }, rpBtn(i), h('span', { text:name, style:'min-width:0' })), h('span', { text: st[i].n ? st[i].avg.toFixed(1) + ' / 5' : '' })),
       st[i].cm.length ? st[i].cm.map(c => h('div', { class:'cm' }, h('b', { class:c.r ? '' : 'none', text:c.r || '–' }), h('div', { text:c.c }))) : h('div', { class:'none-txt', text:'No comments' })));
     const isCur = k === sess.cur, hasNext = sess.cur < nR - 1;
     $app.append(h('div', { class:'wrap' }, topbar(),
@@ -3100,6 +3183,7 @@ function startHost(){
           h('h2', { text:'Brand Fit, average rating', style:'margin-top:0' }),
           h('table', {}, h('tbody', {}, rows)),
           h('div', { class:'btns', style:'margin-top:20px' },
+            RP.order.length > 0 && h('button', { onclick:rpPlayAll }, '▶ Play all, best first'),
             isCur && hasNext && h('button', { class:'primary', onclick:() => startRound(sess.cur + 1) }, 'Start ' + rname(sess.cur + 1) + ' →'),
             h('button', { onclick:() => copy(webSvg(nm, st, nR > 1 ? rname(k) : ''), 'SVG copied') }, 'Copy SVG'),
             h('button', { onclick:() => copy(resultText(k), 'Results and feedback copied') }, 'Copy results + feedback'),
@@ -3108,6 +3192,7 @@ function startHost(){
       h('h2', { text:'Feedback per reference' }),
       h('div', { class:'fbgrid' }, feedback)
     ));
+    rpPaint();
   }
 
   // after a refresh, go straight back to the session that was connected to phones
@@ -3227,6 +3312,7 @@ function startVoter(code){
   }
   function applyOpen(){
     const open = state.open;
+    if (open) rpStop();
     subEl.textContent = open ? (state.instr || 'Rate the Brand Fit of each reference and leave a comment.') : (state.round < state.nRounds - 1 ? 'This round is closed. The next one starts shortly, keep this page open.' : 'Voting is closed. Thank you!');
     els.forEach(e => { e.stars.forEach(b => { b.disabled = !open; }); e.fb.disabled = !open; });
     barEl.style.display = open ? '' : 'none';
@@ -3241,13 +3327,16 @@ function startVoter(code){
       resSub = nv + ' voter' + (nv === 1 ? '' : 's') + ' · ' + nc + ' comment' + (nc === 1 ? '' : 's') + ' · average Brand Fit (1–5), unrated counts as 0' + (state.round < state.nRounds - 1 ? '. The next round starts shortly, keep this page open.' : '');
       subEl.textContent = resSub;
       const order = st.map((_, i) => i).sort((a, b) => st[b].avg - st[a].avg || a - b);
+      RP.autoNext = false;
+      rpBind('p' + state.round, state.refs.map((nm, i) => state.audio && state.audio[i] ? { name:nm, miss:'Load this track first (tap Load track above)',
+        src: async () => state.audio[i].url || (audio[i] && audio[i].url) || null } : null), order);
       const svg = h('div', { class:'resweb' }); svg.innerHTML = webSvg(state.refs, st, state.nRounds > 1 ? state.roundName : '');
-      const rows = h('div', { class:'resbox' }, order.map(i => h('div', { class:'resrow' }, h('span', { class:'badge', text:i + 1 }), h('span', { class:'rn', text:state.refs[i] }), h('span', { class:'ra', text:st[i].avg.toFixed(1) }), h('span', { class:'ry', text:rat[i] ? 'You: ' + rat[i] : '' }))));
-      const fb = state.refs.map((nm, i) => h('div', { class:'resbox' },
-        h('div', { class:'refhead' }, h('span', { class:'badge', text:i + 1 }), h('span', { text:nm }), h('span', { class:'ra', style:'margin-left:auto', text:st[i].avg.toFixed(1) + ' / 5' })),
+      const rows = h('div', { class:'resbox' }, order.map(i => h('div', { class:'resrow', 'data-ref':i }, rpBtn(i), h('span', { class:'badge', text:i + 1 }), h('span', { class:'rn', text:state.refs[i] }), h('span', { class:'ra', text:st[i].avg.toFixed(1) }), h('span', { class:'ry', text:rat[i] ? 'You: ' + rat[i] : '' }))));
+      const fb = state.refs.map((nm, i) => h('div', { class:'resbox', 'data-ref':i },
+        h('div', { class:'refhead' }, rpBtn(i), h('span', { class:'badge', text:i + 1 }), h('span', { text:nm }), h('span', { class:'ra', style:'margin-left:auto', text:st[i].avg.toFixed(1) + ' / 5' })),
         st[i].cm.length ? st[i].cm.map(c => h('div', { class:'cm' }, h('b', { class:c.r ? '' : 'none', text:c.r || '–' }), h('div', { text:c.c }))) : h('div', { class:'sub', style:'margin:8px 0 0', text:'No comments' })));
       const box = h('div', {}, h('div', { class:'resmain' }, h('div', { class:'resbox' }, svg), rows), h('div', { class:'resfb' }, fb));
-      resEl = box; subEl.after(box); if (!hadRes) window.scrollTo(0, 0);
+      resEl = box; subEl.after(box); if (!hadRes) window.scrollTo(0, 0); rpPaint();
     }
   }
   function updateBar(){
